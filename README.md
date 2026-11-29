@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Odtwarzacz muzyki i wideo dla Windows – duża okładka z wizualizacją, akcent z okładki w całym interfejsie, własny silnik dźwięku, biblioteka także z dysków sieciowych i minimalistyczny tryb wideo.</strong><br>
-  <em>Odtwarzacz muzyki i wideo dla Windows – duża okładka z wizualizacją, akcent z okładki w całym interfejsie, własny silnik dźwięku, biblioteka także z dysków sieciowych i minimalistyczny tryb wideo.</em>
+  <em>A music and video player for Windows – a large cover with visualisation, an accent colour taken from the cover across the interface, its own audio engine, a library that includes network drives and a minimalist video mode.</em>
 </p>
 
 <p align="center">
