@@ -11,12 +11,56 @@
       "title": "Muzyka w kolorach *okładki*",
       "lead": "Duża okładka z wizualizacją, tekst przewijany razem z utworem i taśma z falą całego nagrania. Akcent interfejsu płynie z okładki.",
       "shots": [
-        { "src": "../screenshots/windows/01-teraz.png", "caption": "Teraz odtwarzane" },
-        { "src": "../screenshots/windows/02-tekst.png", "caption": "Tekst w rytm utworu" },
-        { "src": "../screenshots/windows/03-lista.png", "caption": "Listy pogrupowane w albumy" }
+        {
+          "src": "../screenshots/windows/01-teraz.png",
+          "caption": "Teraz odtwarzane"
+        },
+        {
+          "src": "../screenshots/windows/02-tekst.png",
+          "caption": "Tekst w rytm utworu"
+        },
+        {
+          "src": "../screenshots/windows/03-lista.png",
+          "caption": "Listy pogrupowane w albumy"
+        }
       ],
-      "features": ["wizualizacja na okładce", "korektor 18-pasmowy", "przejścia bez przerw", "teksty z LRCLIB", "wideo z libmpv", "radio internetowe"],
-      "meta": "Windows 10 i 11"
+      "features": [
+        "wizualizacja na okładce",
+        "korektor 18-pasmowy",
+        "przejścia bez przerw",
+        "teksty z LRCLIB",
+        "wideo z libmpv",
+        "radio internetowe"
+      ],
+      "meta": "Windows 10 i 11",
+      "en": {
+        "file": "windows-en.png",
+        "title": "Music in the colours *of the cover*",
+        "lead": "A large cover with visualisation, lyrics scrolling with the song and a waveform of the whole track. The interface accent flows from the cover.",
+        "features": [
+          "visualisation on the cover",
+          "18-band equaliser",
+          "gapless playback",
+          "lyrics from LRCLIB",
+          "video with libmpv",
+          "internet radio"
+        ],
+        "meta": "Windows 10 and 11",
+        "shots": [
+          {
+            "caption": "Now playing"
+          },
+          {
+            "caption": "Lyrics in time with the song"
+          },
+          {
+            "caption": "Lists grouped by album"
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "en": {
+    "label": "music and video player"
+  }
 }
