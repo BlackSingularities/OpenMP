@@ -1,12 +1,25 @@
-# OpenMP
+<!-- header:start -->
+<h1 align="center">OpenMP</h1>
 
-<!-- posters:start -->
 <p align="center">
-  <img src="docs/posters/windows.png" alt="OpenMP – Windows" width="460">
+  <a href="https://redzikowski.com/portfolio/openmp"><img src="docs/readme/icon.png" alt="OpenMP" width="128" height="128"></a>
 </p>
 
-<p align="center"><a href="https://redzikowski.com/portfolio/openmp">redzikowski.com/portfolio/openmp</a></p>
-<!-- posters:end -->
+<p align="center">
+  <strong>Odtwarzacz muzyki i wideo dla Windows – duża okładka z wizualizacją, akcent z okładki w całym interfejsie, własny silnik dźwięku, biblioteka także z dysków sieciowych i minimalistyczny tryb wideo.</strong><br>
+  <em>Odtwarzacz muzyki i wideo dla Windows – duża okładka z wizualizacją, akcent z okładki w całym interfejsie, własny silnik dźwięku, biblioteka także z dysków sieciowych i minimalistyczny tryb wideo.</em>
+</p>
+
+<p align="center">
+  <a href="https://redzikowski.com/portfolio/openmp"><img alt="download" src="https://img.shields.io/github/v/release/BlackSingularities/OpenMP?label=download&color=fe7d37&filter=v*"></a>
+  <a href="https://buycoffee.to/adamredzikowski"><img alt="support buycoffee.to" src="https://img.shields.io/badge/support-buycoffee.to-ff5f5f"></a>
+  <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B-0078D4">
+</p>
+
+<p align="center">
+  <img src="docs/readme/screenshot-1.webp" alt="Radio internetowe: katalog stacji z kraju i świata" width="860">
+</p>
+<!-- header:end -->
 
 Odtwarzacz muzyki i wideo dla Windows 10 i 11. Natywny program w Rust ze Slint: szybki start, jeden lekki plik i własny silnik dźwięku.
 
@@ -80,3 +93,13 @@ MIT. Wideo: [libmpv](https://mpv.io) (LGPL).
 **Pomysł i wykonanie: Adam Rędzikowski · [redzikowski.com](https://redzikowski.com)**
 
 <a href="https://buycoffee.to/adamredzikowski" target="_blank"><img src="https://buycoffee.to/static/img/share/share-button-dark--pl.png" style="width: 351px; height: 92px" width="351" height="92" alt="Postaw kawę dla adamredzikowski na buycoffee.to"></a>
+
+## Plakaty
+
+<!-- posters:start -->
+<p align="center">
+  <img src="docs/posters/windows.png" alt="OpenMP – Windows" width="460">
+</p>
+
+<p align="center"><a href="https://redzikowski.com/portfolio/openmp">redzikowski.com/portfolio/openmp</a></p>
+<!-- posters:end -->
