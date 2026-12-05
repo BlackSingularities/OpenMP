@@ -256,6 +256,9 @@ pub fn action(app: &mut App, id: &str) {
         "coffee" => {
             let _ = open::that(openmp_core::SUPPORT_URL);
         }
+        "paypal" => {
+            let _ = open::that(openmp_core::PAYPAL_URL);
+        }
         "quit" => quit(app),
         "cast" => crate::cast::search(app),
         "cast-stop" => crate::cast::stop(app),

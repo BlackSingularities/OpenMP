@@ -505,6 +505,11 @@ export component AuthorCard inherits Rectangle {
                 primary: true;
                 clicked => { Prefs.open-url("https://buycoffee.to/adamredzikowski"); }
             }
+            Btn {
+                text: "PayPal";
+                icon: Icons.heart;
+                clicked => { Prefs.open-url("https://paypal.me/AdamRedzikowski"); }
+            }
         }
     }
 }

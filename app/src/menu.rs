@@ -145,6 +145,7 @@ pub fn main_menu(app: &mut App, x: f32, y: f32) {
         item("update", tr!("Check for updates"), "refresh", ""),
         item("about", tr!("About"), "info", "F1"),
         item("coffee", tr!("Buy the author a coffee"), "coffee", ""),
+        item("paypal", tr!("Support via PayPal"), "heart", ""),
         sep(),
         item("quit", tr!("Quit"), "close", "Ctrl+Q"),
     ];

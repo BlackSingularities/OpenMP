@@ -31,3 +31,4 @@ pub fn version() -> &'static str {
 pub const AUTHOR_LINE: &str = "Adam Rędzikowski · redzikowski.com";
 pub const AUTHOR_URL: &str = "https://redzikowski.com";
 pub const SUPPORT_URL: &str = "https://buycoffee.to/adamredzikowski";
+pub const PAYPAL_URL: &str = "https://paypal.me/AdamRedzikowski";

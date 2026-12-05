@@ -4450,3 +4450,6 @@ msgstr "Co zrobić z ostatnim utworem – od miejsca, w którym skończyłeś"
 
 msgid "Nothing"
 msgstr "Nic"
+
+msgid "Support via PayPal"
+msgstr "Wesprzyj przez PayPal"
