@@ -1,5 +1,9 @@
 # Zmiany
 
+## 2.3.4
+
+- Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.
+
 ## 2.3.3
 
 - Kliknięcie tytułu grającego utworu przenosi do listy, z której gra (także z innego widoku: biblioteki, statystyk), zaznacza na niej ten utwór i przewija do niego. Filtr, który go ukrywa, jest zdejmowany. Przy radiu – przejście do widoku radia.
