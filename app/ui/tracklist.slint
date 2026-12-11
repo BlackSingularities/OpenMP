@@ -68,7 +68,14 @@ export component TrackList inherits Rectangle {
     // kafelków – tysiące utworów nie spowalniają przewijania.
     if root.grid && root.rows.length > 0: sv := ScrollView {
         property <int> cols: max(1, floor((self.visible-width - 16px) / root.tile));
-        init => { Ui.grid-cols = self.cols; }
+        init => {
+            Ui.grid-cols = self.cols;
+            self.content-y = Ui.keep-grid;
+            Ui.live-grid = Ui.keep-grid;
+        }
+        property <int> restore: Ui.restore-gen;
+        changed restore => { self.content-y = max(Ui.keep-grid, min(0px, self.visible-height - self.content-height)); }
+        changed content-y => { Ui.live-grid = self.content-y; }
         changed cols => { Ui.grid-cols = self.cols; }
         property <length> cell: (self.visible-width - 16px) / cols;
         property <length> cell-h: Prefs.caption-overlay ? cell : cell + 44px;
@@ -407,6 +414,13 @@ export component TrackList inherits Rectangle {
         y: root.head ? 28px : 0px;
         height: root.height - self.y;
         visible: root.rows.length > 0 && !root.grid;
+        init => {
+            self.content-y = Ui.keep-list;
+            Ui.live-list = Ui.keep-list;
+        }
+        property <int> restore: Ui.restore-gen;
+        changed restore => { self.content-y = max(Ui.keep-list, min(0px, self.visible-height - self.content-height)); }
+        changed content-y => { Ui.live-list = self.content-y; }
         for r[i] in root.rows: Rectangle {
             height: r.header ? Theme.head-h : Theme.row-h;
             if r.header: Rectangle {

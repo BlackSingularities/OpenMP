@@ -124,11 +124,13 @@ pub fn set_mode(app: &mut App, mode: i32) {
         } else {
             ui.window().set_maximized(false);
         }
+        crate::lists::keep_scroll(app);
         u.set_mode(2);
         crate::win::set_ontop(app, true);
         fit_mini(app);
     } else if mode == 0 {
         u.set_mode(0);
+        crate::lists::restore_scroll(app);
         crate::win::set_ontop(app, app.s.always_on_top);
         if let Some(g) = app.music_geom.take() {
             crate::win::set_geometry(&ui, g);

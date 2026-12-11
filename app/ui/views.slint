@@ -784,6 +784,13 @@ export component LibraryView inherits Rectangle {
         Divider { }
         if Lib.show-tiles && Prefs.track-grid: tg := ScrollView {
             vertical-stretch: 1;
+            init => {
+                self.content-y = Ui.keep-tiles;
+                Ui.live-tiles = Ui.keep-tiles;
+            }
+            property <int> restore: Ui.restore-gen;
+            changed restore => { self.content-y = max(Ui.keep-tiles, min(0px, self.visible-height - self.content-height)); }
+            changed content-y => { Ui.live-tiles = self.content-y; }
             property <int> cols: max(1, floor((self.visible-width - 24px) / (Prefs.grid-size * 1px + 8px)));
             property <length> cell: (self.visible-width - 24px) / cols;
             property <length> extra: Prefs.caption-overlay ? 0px : 46px;
@@ -856,6 +863,13 @@ export component LibraryView inherits Rectangle {
         }
         if Lib.show-tiles && !Prefs.track-grid: ListView {
             vertical-stretch: 1;
+            init => {
+                self.content-y = Ui.keep-tile-list;
+                Ui.live-tile-list = Ui.keep-tile-list;
+            }
+            property <int> restore: Ui.restore-gen;
+            changed restore => { self.content-y = max(Ui.keep-tile-list, min(0px, self.visible-height - self.content-height)); }
+            changed content-y => { Ui.live-tile-list = self.content-y; }
             for t in Lib.tiles: Rectangle {
                 height: Theme.item-h;
                 Rectangle {

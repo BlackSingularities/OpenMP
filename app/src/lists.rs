@@ -322,6 +322,73 @@ pub fn scroll_to_current(app: &mut App) {
     }
 }
 
+/// Który widok jest pokazany – przewinięcie wraca tylko na ten sam.
+fn view_key(app: &App, ui: &crate::AppWindow) -> String {
+    let l = ui.global::<Lib>();
+    format!("{}|{}|{}|{}", l.get_view(), l.get_nav_selected(), l.get_title(), app.active_id())
+}
+
+/// Zapamiętuje przewinięcie listy, zanim zniknie pod filmem albo miniodtwarzaczem.
+pub fn keep_scroll(app: &App) {
+    let Some(ui) = app.ui() else { return };
+    let u = ui.global::<Ui>();
+    u.set_keep_seq(u.get_keep_seq() + 1);
+    // Poprzednie przywracanie jeszcze trwa – jego wartości są właściwe.
+    if !u.get_keep_key().is_empty() {
+        return;
+    }
+    u.set_keep_grid(u.get_live_grid());
+    u.set_keep_list(u.get_live_list());
+    u.set_keep_tiles(u.get_live_tiles());
+    u.set_keep_tile_list(u.get_live_tile_list());
+    u.set_keep_key(ss(view_key(app, &ui)));
+}
+
+fn forget_scroll(u: &Ui) {
+    u.set_keep_key(ss(""));
+    u.set_keep_grid(0.0);
+    u.set_keep_list(0.0);
+    u.set_keep_tiles(0.0);
+    u.set_keep_tile_list(0.0);
+}
+
+/// Przywraca przewinięcie po powrocie do okna. Kilka razy, bo okno dochodzi do swojego rozmiaru
+/// (a siatka do liczby kolumn) dopiero po chwili.
+pub fn restore_scroll(app: &App) {
+    let Some(ui) = app.ui() else { return };
+    let u = ui.global::<Ui>();
+    if u.get_keep_key().is_empty() {
+        return;
+    }
+    if u.get_keep_key().as_str() != view_key(app, &ui) {
+        return forget_scroll(&u);
+    }
+    u.set_keep_seq(u.get_keep_seq() + 1);
+    let seq = u.get_keep_seq();
+    for (ms, last) in [(30, false), (150, false), (400, true)] {
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let u = ui.global::<Ui>();
+            if u.get_keep_seq() != seq || u.get_mode() != 0 {
+                return;
+            }
+            u.set_restore_gen(u.get_restore_gen() + 1);
+            if last {
+                // `changed` w Slint działa z opóźnieniem – wartości znikają dopiero po nim.
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    let u = ui.global::<Ui>();
+                    if u.get_keep_seq() == seq {
+                        forget_scroll(&u);
+                    }
+                });
+            }
+        });
+    }
+}
+
 /// Pokazuje grający utwór na jego liście: przełącza kartę (albo zdejmuje filtr, który go
 /// ukrywa), zaznacza go i przewija do niego.
 pub fn reveal_current(app: &mut App, list: u64) {

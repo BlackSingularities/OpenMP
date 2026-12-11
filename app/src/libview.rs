@@ -402,6 +402,25 @@ pub fn show(app: &mut App) {
     *(if video { &mut app.lib.videos } else { &mut app.lib.tracks }) = source;
 }
 
+/// Jak `show`, ale z tym samym zaznaczeniem (po odświeżeniu biblioteki w tle).
+fn show_keep_sel(app: &mut App) {
+    let paths: std::collections::HashSet<String> = selected(app).into_iter().map(|t| t.path).collect();
+    show(app);
+    if paths.is_empty() {
+        return;
+    }
+    app.libv.sel = app.libv.tracks.iter().enumerate().filter(|(_, t)| paths.contains(&t.path)).map(|(i, _)| i).collect();
+    app.libv.anchor = app.libv.sel.iter().min().copied();
+    for r in 0..app.m.lib_rows.row_count() {
+        let Some(mut row) = app.m.lib_rows.row_data(r) else { continue };
+        let s = !row.header && app.libv.sel.contains(&(row.idx as usize));
+        if row.selected != s {
+            row.selected = s;
+            app.m.lib_rows.set_row_data(r, row);
+        }
+    }
+}
+
 /// Druga część biblioteki (filmy przy muzyce i odwrotnie) – ta, której `show` nie wyjął.
 fn other(app: &App, video_kind: bool) -> &[TrackInfo] {
     if video_kind { &app.lib.tracks } else { &app.lib.videos }
@@ -1549,7 +1568,7 @@ pub fn start_scan(app: &mut App) {
                 }
                 rebuild_nav(app);
                 if app.ui().map(|u| u.global::<Lib>().get_view() == 1).unwrap_or(false) {
-                    show(app);
+                    show_keep_sel(app);
                 }
                 app.toast(tr!("Library: {}, {}", trn!("{n} track", "{n} tracks", nt), trn!("{n} video", "{n} videos", nv)));
             });

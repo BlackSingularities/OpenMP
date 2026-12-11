@@ -1,5 +1,10 @@
 # Zmiany
 
+## 2.3.5
+
+- Po wyjściu z pełnego ekranu filmu (i z miniodtwarzacza) lista wraca do tego samego miejsca, zamiast przewijać się na początek.
+- Odświeżenie biblioteki w tle nie kasuje już zaznaczenia plików.
+
 ## 2.3.4
 
 - Obok „Postaw kawę” jest teraz także link PayPal do wsparcia rozwoju.

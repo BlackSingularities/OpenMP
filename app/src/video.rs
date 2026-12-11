@@ -503,6 +503,9 @@ pub fn enter_video(app: &mut App) {
     let main_fs = u.get_fullscreen();
     let from = u.get_mode();
     if from != 1 {
+        if from == 0 {
+            crate::lists::keep_scroll(app);
+        }
         if from == 0 && !main_fs && !ui.window().is_maximized() {
             app.music_geom = Some(crate::win::geometry(&ui));
         }
@@ -542,6 +545,7 @@ pub fn leave_video(app: &mut App) {
     }
     v.set_panel(false);
     u.set_mode(0);
+    crate::lists::restore_scroll(app);
     crate::win::set_ontop(app, app.s.always_on_top);
     if !main_fs {
         if let Some(g) = app.music_geom.take() {

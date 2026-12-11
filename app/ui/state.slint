@@ -556,6 +556,20 @@ export global Ui {
     in-out property <string> update-status;
     in-out property <bool> update-portable;
     in-out property <bool> rename-dialog;
+    // Przewinięcie widoku listy: bieżące (live-*) i zapamiętane na czas filmu albo miniodtwarzacza
+    // (keep-*) – lista powstaje po powrocie od nowa. Kolejno: siatka i wiersze utworów,
+    // siatka i wiersze kafelków biblioteki.
+    in-out property <length> live-grid;
+    in-out property <length> live-list;
+    in-out property <length> live-tiles;
+    in-out property <length> live-tile-list;
+    in-out property <length> keep-grid;
+    in-out property <length> keep-list;
+    in-out property <length> keep-tiles;
+    in-out property <length> keep-tile-list;
+    in-out property <string> keep-key;
+    in-out property <int> keep-seq;
+    in-out property <int> restore-gen;
     // Kolumny siatki okładek (strzałki w górę/dół skaczą o wiersz).
     in-out property <int> grid-cols: 1;
     in-out property <string> rename-text;
