@@ -181,8 +181,9 @@ impl Analyzer {
 }
 
 /// Fala całego utworu do paska przewijania: `n` wartości szczytowych 0..1.
-pub fn waveform(path: &std::path::Path, n: usize, cancel: &dyn Fn() -> bool) -> Option<Vec<f32>> {
-    let mut src = super::decoder::Source::open(path).ok()?;
+/// `range` – fragment pliku w sekundach (utwór z arkusza CUE); (0, 0) – cały plik.
+pub fn waveform(path: &std::path::Path, range: (f64, f64), n: usize, cancel: &dyn Fn() -> bool) -> Option<Vec<f32>> {
+    let mut src = super::decoder::Source::open_range(path, range.0, range.1).ok()?;
     let dur = src.info.duration;
     if dur <= 0.0 {
         return None;

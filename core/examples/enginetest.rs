@@ -37,8 +37,8 @@ fn main() {
     wav(&b, 3.0, 1000.0, 48000);
     let e = Engine::new(None);
     e.set_volume(0.0);
-    e.load(Item { id: 1, path: a.clone(), gain: 1.0 }, 0.0);
-    e.set_next(Some(Item { id: 2, path: b.clone(), gain: 1.0 }));
+    e.load(Item { id: 1, path: a.clone(), gain: 1.0, range: (0.0, 0.0) }, 0.0);
+    e.set_next(Some(Item { id: 2, path: b.clone(), gain: 1.0, range: (0.0, 0.0) }));
     e.set_paused(false);
     let mut an = Analyzer::new();
     for i in 0..40 {
@@ -53,8 +53,8 @@ fn main() {
         }
         if i == 20 {
             e.set_crossfade(1.5);
-            e.load(Item { id: 3, path: a.clone(), gain: 1.0 }, 0.0);
-            e.set_next(Some(Item { id: 4, path: b.clone(), gain: 1.0 }));
+            e.load(Item { id: 3, path: a.clone(), gain: 1.0, range: (0.0, 0.0) }, 0.0);
+            e.set_next(Some(Item { id: 4, path: b.clone(), gain: 1.0, range: (0.0, 0.0) }));
         }
         while let Ok(ev) = e.events.try_recv() {
             println!("event {ev:?}");

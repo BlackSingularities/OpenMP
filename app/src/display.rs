@@ -237,10 +237,10 @@ pub fn show_track(app: &mut App) {
     // Fala utworu
     app.wave_raw.clear();
     if app.s.show_waveform && !meta::is_url(&t.path) && !c.video {
-        let path = t.path.clone();
+        let (path, range) = (t.path.clone(), (t.start, t.end));
         std::thread::spawn(move || {
             let cancel = || GEN.load(Ordering::SeqCst) != gen;
-            let Some(w) = openmp_core::audio::viz::waveform(Path::new(&path), 1500, &cancel) else { return };
+            let Some(w) = openmp_core::audio::viz::waveform(Path::new(&path), range, 1500, &cancel) else { return };
             let _ = slint::invoke_from_event_loop(move || {
                 if GEN.load(Ordering::SeqCst) == gen {
                     later(move |app| {
@@ -372,42 +372,45 @@ fn load_lyrics(app: &mut App) {
         set_lyrics(app, None, "");
         return;
     }
-    let mut text = None;
-    let mut source = "";
-    if !meta::is_url(&c.info.path) && !c.video {
-        text = meta::lyrics(Path::new(&c.info.path));
-        source = tr!("file / tags");
+    let (t, radio) = (c.info.clone(), c.station.is_some());
+    set_lyrics(app, None, "");
+    if radio {
+        return;
     }
-    // Bez tekstu albo z samym tekstem (bez czasów) – szukamy wersji z sygnaturami czasu.
-    let plain_only = text.as_deref().is_some_and(|t| !openmp_core::lrclib::is_synced(t));
-    let online = (text.is_none() || plain_only) && app.s.online_lyrics && !c.video && c.station.is_none();
-    let (artist, title, album, dur) = (c.info.artist.clone(), c.info.title.clone(), c.info.album.clone(), c.info.duration);
-    if online {
-        let need_any = text.is_none();
-        // Z pamięci podręcznej od razu, z sieci – w tle. Sam tekst z sieci nie zastępuje tekstu z pliku.
-        match openmp_core::lrclib::cached(&artist, &title) {
-            Some(t) if !t.trim().is_empty() && (need_any || openmp_core::lrclib::is_synced(&t)) => {
-                text = Some(t);
-                source = "LRCLIB";
-            }
-            Some(_) => {}
-            None => {
-                let gen = GEN.load(Ordering::SeqCst);
-                std::thread::spawn(move || {
-                    let Some(t) = openmp_core::lrclib::fetch(&artist, &title, &album, dur) else { return };
-                    if !need_any && !openmp_core::lrclib::is_synced(&t) {
-                        return;
-                    }
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if GEN.load(Ordering::SeqCst) == gen {
-                            later(move |app| set_lyrics(app, Some(t), "LRCLIB"));
-                        }
-                    });
-                });
-            }
+    let (online, gen) = (app.s.online_lyrics, GEN.load(Ordering::SeqCst));
+    std::thread::spawn(move || {
+        find_lyrics(&t, online, &|text, source| {
+            let _ = slint::invoke_from_event_loop(move || {
+                if GEN.load(Ordering::SeqCst) == gen {
+                    later(move |app| set_lyrics(app, Some(text), source));
+                }
+            });
+        });
+    });
+}
+
+/// Tekst utworu: z pliku i tagów, a gdy go nie ma albo nie ma czasów – z LRCLIB (pamięć podręczna,
+/// potem sieć). Czyta dysk i sieć, więc tylko w osobnym wątku; `show` bywa wołane dwa razy.
+fn find_lyrics(t: &TrackInfo, online: bool, show: &dyn Fn(String, &'static str)) {
+    use openmp_core::lrclib;
+    // Tekst przy pliku z całą płytą nie dotyczy pojedynczego utworu z arkusza CUE.
+    let local = if meta::is_url(&t.path) || t.is_part() { None } else { meta::lyrics(Path::new(&t.path)) };
+    let need_any = local.is_none();
+    if let Some(text) = local {
+        let synced = lrclib::is_synced(&text);
+        show(text, tr!("file / tags"));
+        if synced {
+            return;
         }
     }
-    set_lyrics(app, text, source);
+    if !online {
+        return;
+    }
+    let found = lrclib::cached(&t.artist, &t.title).or_else(|| lrclib::fetch(&t.artist, &t.title, &t.album, t.duration));
+    // Sam tekst z sieci nie zastępuje tekstu z pliku.
+    if let Some(text) = found.filter(|x| !x.trim().is_empty() && (need_any || lrclib::is_synced(x))) {
+        show(text, "LRCLIB");
+    }
 }
 
 fn set_lyrics(app: &mut App, text: Option<String>, source: &str) {
@@ -1163,38 +1166,19 @@ fn sel_extras(app: &mut App, t: Option<TrackInfo>) {
     if !fresh {
         return;
     }
-    let local = meta::lyrics(Path::new(&t.path));
-    let need_any = local.is_none();
-    if let Some(text) = local {
-        let synced = openmp_core::lrclib::is_synced(&text);
-        set_lyrics(app, Some(text), tr!("file / tags"));
-        if synced {
-            return;
-        }
-    }
-    if !app.s.online_lyrics {
-        return;
-    }
-    // Sam tekst z pliku – w sieci szukamy wersji z sygnaturami czasu.
-    match openmp_core::lrclib::cached(&t.artist, &t.title) {
-        Some(text) if !text.trim().is_empty() && (need_any || openmp_core::lrclib::is_synced(&text)) => set_lyrics(app, Some(text), "LRCLIB"),
-        Some(_) => {}
-        None => {
-            std::thread::spawn(move || {
-                let Some(text) = openmp_core::lrclib::fetch(&t.artist, &t.title, &t.album, t.duration) else { return };
-                if !need_any && !openmp_core::lrclib::is_synced(&text) {
-                    return;
-                }
-                let _ = slint::invoke_from_event_loop(move || {
-                    later(move |app| {
-                        if app.cur.is_none() && app.sel_text == path {
-                            set_lyrics(app, Some(text), "LRCLIB");
-                        }
-                    });
+    let online = app.s.online_lyrics;
+    std::thread::spawn(move || {
+        find_lyrics(&t, online, &|text, source| {
+            let path = path.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                later(move |app| {
+                    if app.cur.is_none() && app.sel_text == path {
+                        set_lyrics(app, Some(text), source);
+                    }
                 });
             });
-        }
-    }
+        });
+    });
 }
 
 /// Opis filmu z TMDB w zaznaczeniu: polski tytuł, rok i gatunki, opis, reżyseria i obsada.

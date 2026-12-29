@@ -3719,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "openmp"
-version = "2.0.11"
+version = "2.4.0"
 dependencies = [
  "crossbeam-channel",
  "glow 0.16.0",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "openmp-core"
-version = "1.3.0"
+version = "2.4.0"
 dependencies = [
  "cpal",
  "crossbeam-channel",

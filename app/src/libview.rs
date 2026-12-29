@@ -134,7 +134,7 @@ fn nav_tree(app: &App, v: &mut Vec<NavItem>, dir: &str, label: &str, count: usiz
     let (vchildren, _) = library::folder_children(&app.lib.videos, dir);
     let mut kids: Vec<library::Group> = children;
     for g in vchildren {
-        match kids.iter_mut().find(|k| k.name.eq_ignore_ascii_case(&g.name)) {
+        match kids.iter_mut().find(|k| library::same(&k.name, &g.name)) {
             Some(k) => k.count += g.count,
             None => kids.push(g),
         }
@@ -522,7 +522,7 @@ fn show_with(app: &mut App, source: &[TrackInfo]) {
             tracks.sort_by_key(|t| natural(&t.path));
         }
         let dur: f64 = tracks.iter().map(|t| t.duration).sum();
-        l.set_title(ss(if gk == "folder" || gk == "v-folder" { std::path::Path::new(&name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(name.clone()) } else { name.clone() }));
+        l.set_title(ss(if gk == "folder" || gk == "v-folder" { std::path::Path::new(&name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(name.clone()) } else { library::group_label(&name) }));
         let mut s = vec![];
         if !sub.is_empty() {
             s.push(sub.clone());
@@ -1003,7 +1003,7 @@ fn set_tiles(app: &mut App, groups: Vec<library::Group>, kind: &str, grid: bool)
                     cover: cover.unwrap_or_default(),
                 };
             }
-            let name = if kind == "folder" || video { std::path::Path::new(&g.name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(g.name.clone()) } else { g.name.clone() };
+            let name = if kind == "folder" || video { std::path::Path::new(&g.name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or(g.name.clone()) } else { library::group_label(&g.name) };
             let sub = match kind {
                 "album" => {
                     if g.sub.is_empty() {
@@ -1324,7 +1324,7 @@ pub fn play_tracks_at(app: &mut App, mut tracks: Vec<TrackInfo>, start: usize, s
     app.shuffle_len = 0;
     app.fail_streak = 0;
     app.dirty = true;
-    crate::lists::fix_current(app, id);
+    crate::lists::fix_current(app, id, None);
     if app.store.active == li {
         app.sel.clear();
     }
@@ -1537,7 +1537,9 @@ pub fn toggle_fav_row(app: &mut App, i: usize) {
 
 /// Skanowanie bibliotek muzyki i wideo w tle.
 pub fn start_scan(app: &mut App) {
-    if app.scan.is_some() {
+    if let Some(p) = &app.scan {
+        // Trwa poprzednie – zaraz po nim ruszy następne, już z obecną listą folderów.
+        p.again.store(true, Ordering::Relaxed);
         return;
     }
     let music = app.s.library_folders.clone();
@@ -1560,15 +1562,28 @@ pub fn start_scan(app: &mut App) {
         lib.save();
         let _ = slint::invoke_from_event_loop(move || {
             later(move |app| {
+                let mut lib = lib;
+                let again = app.scan.take().is_some_and(|p| p.again.load(Ordering::Relaxed));
+                if again {
+                    // Folder usunięty w trakcie nie wraca nawet na chwilę.
+                    library::keep_in(&mut lib.tracks, &app.s.library_folders);
+                    library::keep_in(&mut lib.videos, &app.s.video_folders);
+                }
+                let mut moves = app.stats.follow_moved(&app.lib.tracks, &lib.tracks);
+                moves.extend(app.stats.follow_moved(&app.lib.videos, &lib.videos));
+                crate::lists::follow_moved(app, &moves);
                 let (nt, nv) = (lib.tracks.len(), lib.videos.len());
                 app.lib = lib;
-                app.scan = None;
                 if let Some(ui) = app.ui() {
                     ui.global::<Lib>().set_scanning(false);
                 }
                 rebuild_nav(app);
                 if app.ui().map(|u| u.global::<Lib>().get_view() == 1).unwrap_or(false) {
                     show_keep_sel(app);
+                }
+                if again {
+                    start_scan(app);
+                    return;
                 }
                 app.toast(tr!("Library: {}, {}", trn!("{n} track", "{n} tracks", nt), trn!("{n} video", "{n} videos", nv)));
             });

@@ -416,6 +416,8 @@ pub struct Session {
     pub list_id: u64,
     pub idx: usize,
     pub path: String,
+    /// Początek utworu w pliku (arkusz CUE) – odróżnia utwory z tego samego pliku.
+    pub start: f64,
     pub pos: f64,
     pub window: Option<(i32, i32, u32, u32)>,
     pub maximized: bool,

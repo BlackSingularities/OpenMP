@@ -234,6 +234,10 @@ fn main() {
         preview_at: Instant::now(),
         tint_target: None,
         video_slow: Instant::now(),
+        audio_tries: 0,
+        load_start: 0.0,
+        mpv_loaded: 0,
+        ytdlp_tried: false,
         awake: false,
         icy: String::new(),
         pause_after_load: false,
@@ -325,6 +329,8 @@ fn main() {
                 win::hotkeys(app, true);
             }
             libview::watch(app);
+            openmp_core::listenbrainz::flush(&app.s.listenbrainz_token);
+            std::thread::spawn(|| openmp_core::paths::trim_cache(openmp_core::paths::CACHE_LIMIT));
             // Pierwsze uruchomienie: ekran powitalny; skanowanie rusza po jego zamknięciu.
             if !app.s.welcome_done {
                 if let Some(ui) = app.ui() {
@@ -406,26 +412,33 @@ fn restore(app: &mut App) {
     if s.path.is_empty() {
         return;
     }
-    let Some(li) = app.list_index(s.list_id) else { return };
-    let items = &app.store.lists[li].items;
-    // Lista mogła się zmienić (sortowanie, usunięcie) – szukamy utworu po ścieżce.
-    let idx = if items.get(s.idx).is_some_and(|t| t.path == s.path) {
-        s.idx
-    } else {
-        let Some(i) = items.iter().position(|t| t.path == s.path) else { return };
-        i
-    };
-    let path = items[idx].path.clone();
-    if openmp_core::meta::is_url(&path) || openmp_core::meta::is_video(std::path::Path::new(&path)) {
+    if openmp_core::meta::is_url(&s.path) || openmp_core::meta::is_video(std::path::Path::new(&s.path)) {
         return;
     }
-    if !std::path::Path::new(&path).exists() {
-        return;
-    }
-    app.store.active = li;
-    lists::rebuild(app);
-    app.pause_after_load = app.s.start_mode != 2;
-    player::play(app, s.list_id, idx, Some(s.pos));
+    // W tle – niedostępny dysk sieciowy zatrzymałby okno przy starcie.
+    std::thread::spawn(move || {
+        if !std::path::Path::new(&s.path).exists() {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            later(move |app| {
+                // Użytkownik zdążył już coś włączyć.
+                if app.cur.is_some() {
+                    return;
+                }
+                let Some(li) = app.list_index(s.list_id) else { return };
+                let items = &app.store.lists[li].items;
+                // Lista mogła się zmienić (sortowanie, usunięcie) – szukamy utworu po ścieżce.
+                let same = |t: &openmp_core::meta::TrackInfo| t.path == s.path && t.start == s.start;
+                let idx = if items.get(s.idx).is_some_and(same) { Some(s.idx) } else { items.iter().position(same) };
+                let Some(idx) = idx else { return };
+                app.store.active = li;
+                lists::rebuild(app);
+                app.pause_after_load = app.s.start_mode != 2;
+                player::play(app, s.list_id, idx, Some(s.pos));
+            });
+        });
+    });
 }
 
 fn drop_files(path: String) {
@@ -810,6 +823,7 @@ fn wire(ui: &AppWindow) {
     pr.on_backup_export(|| later(prefs::backup_export));
     pr.on_custom_key(|id, t, c, s, a| later(move |app| keys::set_custom(app, &id, &t, c, s, a)));
     pr.on_backup_import(|| later(prefs::backup_import));
+    pr.on_clear_cache(|| later(prefs::clear_cache));
     pr.on_check_update(|| later(|app| dialogs::check_update(app, true)));
     pr.on_ai_fetch_models(|| later(ai::fetch_models));
     pr.on_ai_analyze(|again| later(move |app| ai::analyze(app, again)));

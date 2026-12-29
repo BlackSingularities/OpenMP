@@ -278,7 +278,7 @@ pub fn create_list(app: &mut App, description: String) {
     themes.sort_by(|a, b| b.1.cmp(&a.1));
     let themes: Vec<String> = themes.into_iter().map(|x| x.0).collect();
     let langs: Vec<String> = langs.into_iter().collect();
-    let genres: Vec<String> = library::group_by(&app.lib.tracks, "genre").into_iter().map(|g| g.name).filter(|g| g != "(nieznane)").collect();
+    let genres: Vec<String> = library::group_by(&app.lib.tracks, "genre").into_iter().map(|g| g.name).filter(|g| g != library::UNKNOWN).collect();
     app.toast(tr!("Creating the playlist…"));
     std::thread::spawn(move || {
         let res = ai::plan(&cfg, &description, &langs, &themes, &genres);

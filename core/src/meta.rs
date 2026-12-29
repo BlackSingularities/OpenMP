@@ -65,9 +65,23 @@ pub struct TrackInfo {
     pub composer: String,
     pub comment: String,
     pub video: bool,
+    /// Fragment większego pliku (utwór z arkusza CUE): początek i koniec w sekundach.
+    /// Koniec 0 – do końca pliku; oba 0 – zwykły, cały plik.
+    pub start: f64,
+    pub end: f64,
 }
 
 impl TrackInfo {
+    /// Utwór z arkusza CUE – tylko część pliku.
+    pub fn is_part(&self) -> bool {
+        self.start > 0.0 || self.end > 0.0
+    }
+
+    /// Ten sam utwór: plik i miejsce, w którym się w nim zaczyna.
+    pub fn same_item(&self, o: &TrackInfo) -> bool {
+        self.path == o.path && self.start == o.start
+    }
+
     /// Tytuł do wyświetlenia – z tagu albo z nazwy pliku.
     pub fn display_title(&self) -> String {
         if !self.title.trim().is_empty() {
@@ -280,13 +294,28 @@ pub struct TagEdit {
     pub cover: Option<Vec<u8>>,
 }
 
+/// Zapisuje tagi. Zmiany trafiają do kopii obok pliku, a dopiero gotowa kopia zastępuje oryginał –
+/// przerwany zapis (brak miejsca, zanik prądu, zerwana sieć) nie uszkodzi utworu.
 pub fn write(path: &Path, e: &TagEdit) -> Result<(), String> {
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(".openmp-tmp");
+    let tmp = path.with_file_name(name);
+    let res = std::fs::copy(path, &tmp).map_err(|e| e.to_string()).and_then(|_| write_tags(path, &tmp, e));
+    if let Err(e) = res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    crate::paths::replace_file(path, &tmp).map_err(|e| e.to_string())
+}
+
+/// Tagi z `path` ze zmianami `e` do pliku `dest` (kopii tego samego utworu).
+fn write_tags(path: &Path, dest: &Path, e: &TagEdit) -> Result<(), String> {
     let mut f = lofty::read_from_path(path).map_err(|e| e.to_string())?;
     if f.primary_tag().is_none() {
         let tt = f.primary_tag_type();
         f.insert_tag(Tag::new(tt));
     }
-    let tag = f.primary_tag_mut().ok_or("Brak tagu")?;
+    let tag = f.primary_tag_mut().ok_or(crate::tr!("The file has no tags"))?;
     let set = |tag: &mut Tag, key: ItemKey, v: &str| {
         if v.trim().is_empty() {
             tag.remove_key(&key);
@@ -320,7 +349,7 @@ pub fn write(path: &Path, e: &TagEdit) -> Result<(), String> {
             tag.push_picture(p);
         }
     }
-    tag.save_to_path(path, WriteOptions::default()).map_err(|e| e.to_string())
+    tag.save_to_path(dest, WriteOptions::default()).map_err(|e| e.to_string())
 }
 
 /// Czas w formacie m:ss albo h:mm:ss.

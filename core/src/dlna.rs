@@ -3,7 +3,7 @@
 //! z którego odbiornik pobiera lokalny plik.
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -152,7 +152,8 @@ pub fn mime(path: &str) -> &'static str {
 
 struct Server {
     port: u16,
-    file: Mutex<Option<PathBuf>>,
+    /// Udostępniany plik i odbiornik, który jako jedyny może go pobrać.
+    file: Mutex<Option<(PathBuf, IpAddr)>>,
 }
 
 static SERVER: OnceLock<Option<Server>> = OnceLock::new();
@@ -174,10 +175,10 @@ pub fn serve(path: &str, r: &Renderer) -> Option<String> {
             Some(Server { port, file: Mutex::new(None) })
         })
         .as_ref()?;
-    *srv.file.lock().ok()? = Some(PathBuf::from(path));
     // Lokalny adres na trasie do odbiornika.
     let host = r.control.split("://").nth(1)?.split('/').next()?;
     let target: SocketAddr = std::net::ToSocketAddrs::to_socket_addrs(host).ok()?.next()?;
+    *srv.file.lock().ok()? = Some((PathBuf::from(path), target.ip()));
     let probe = UdpSocket::bind("0.0.0.0:0").ok()?;
     probe.connect(target).ok()?;
     let ip = probe.local_addr().ok()?.ip();
@@ -185,6 +186,15 @@ pub fn serve(path: &str, r: &Renderer) -> Option<String> {
     // Znacznik czasu w adresie – odbiornik nie bierze starego pliku z własnej pamięci podręcznej.
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     Some(format!("http://{ip}:{}/media/{n}.{ext}", srv.port))
+}
+
+/// Koniec odtwarzania na odbiorniku – plik przestaje być dostępny w sieci.
+pub fn unserve() {
+    if let Some(Some(s)) = SERVER.get() {
+        if let Ok(mut f) = s.file.lock() {
+            *f = None;
+        }
+    }
 }
 
 fn handle(mut s: TcpStream) -> std::io::Result<()> {
@@ -208,7 +218,9 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
         }
     }
     let head = first.starts_with("HEAD ");
-    let path = SERVER.get().and_then(|s| s.as_ref()).and_then(|s| s.file.lock().ok().and_then(|f| f.clone()));
+    let peer = s.peer_addr()?.ip();
+    let shared = SERVER.get().and_then(|s| s.as_ref()).and_then(|s| s.file.lock().ok().and_then(|f| f.clone()));
+    let path = shared.filter(|(_, ip)| *ip == peer).map(|(p, _)| p);
     let Some(path) = path.filter(|_| first.contains(" /media/")) else {
         s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(());
@@ -217,7 +229,7 @@ fn handle(mut s: TcpStream) -> std::io::Result<()> {
     let size = f.metadata()?.len();
     let mime = mime(&path.to_string_lossy());
     let (start, end) = match range {
-        Some((a, b)) if a < size => (a, b.unwrap_or(size - 1).min(size - 1)),
+        Some((a, b)) if a < size && b.is_none_or(|b| b >= a) => (a, b.unwrap_or(size - 1).min(size - 1)),
         _ => (0, size.saturating_sub(1)),
     };
     let len = if size == 0 { 0 } else { end - start + 1 };

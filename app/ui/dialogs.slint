@@ -1,7 +1,7 @@
 // Okna dialogowe: korektor i efekty, ustawienia, edytor tagów, adres URL, o programie,
 // aktualizacja, zmiana nazwy.
 
-import { ComboBox, LineEdit, SpinBox } from "std-widgets.slint";
+import { AboutSlint, ComboBox, LineEdit, SpinBox } from "std-widgets.slint";
 import { ScrollView } from "scroll.slint";
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -1608,7 +1608,7 @@ export component SettingsDialog inherits Dialog {
                 }
                 SettingSwitch {
                     title: @tr("Videos from streaming sites (yt-dlp)");
-                    hint: @tr("Links to YouTube and other sites – the program downloads and updates yt-dlp itself");
+                    hint: @tr("Links to YouTube and other sites – if a link does not open, the program downloads yt-dlp from its official releases on GitHub and checks its checksum");
                     checked <=> Prefs.ytdl;
                     toggled => { Prefs.changed("ytdl"); }
                 }
@@ -2124,7 +2124,7 @@ export component SettingsDialog inherits Dialog {
                 }
                 SettingRow {
                     title: @tr("Backup");
-                    hint: @tr("Settings, playlists, favorites, ratings and statistics in one file – also for moving to another computer");
+                    hint: @tr("Settings, playlists, favorites, ratings and statistics in one file – also for moving to another computer. The file contains your API keys in plain text, so do not share it");
                     HorizontalLayout {
                         spacing: 8px;
                         Btn {
@@ -2135,6 +2135,14 @@ export component SettingsDialog inherits Dialog {
                             text: @tr("Import…");
                             clicked => { Prefs.backup-import(); }
                         }
+                    }
+                }
+                SettingRow {
+                    title: @tr("Downloaded covers, posters and lyrics");
+                    hint: @tr("Kept on disk up to 512 MB – the oldest are removed automatically");
+                    Btn {
+                        text: @tr("Clear");
+                        clicked => { Prefs.clear-cache(); }
                     }
                 }
                 Rectangle {
@@ -2201,10 +2209,17 @@ export component SettingsDialog inherits Dialog {
                     height: 16px;
                 }
                 Text {
-                    text: @tr("Built with: Slint, Symphonia, cpal, rubato, RustFFT, lofty, libmpv and FFmpeg.");
+                    text: @tr("Built with: Slint, Symphonia, cpal, rubato, RustFFT, lofty, libmpv and FFmpeg.") + " " + @tr("OpenMP is MIT-licensed; the bundled libmpv with FFmpeg is GPL-licensed. License texts are in the program folder.");
                     color: Theme.text3;
                     font-size: Theme.fs-sm;
                     wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 12px;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    AboutSlint { }
                 }
             }
             if Ui.settings-page == 11: Page {
@@ -2370,6 +2385,10 @@ export component AboutDialog inherits Dialog {
             wrap: word-wrap;
         }
         AuthorCard { }
+        HorizontalLayout {
+            alignment: start;
+            AboutSlint { }
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 //! Biblioteka muzyki: skanowanie folderów (wielowątkowo, z pamięcią podręczną tagów),
 //! statystyki odtworzeń, oceny, ulubione i miejsca wznowienia.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -87,8 +87,56 @@ impl Stats {
             d.music += secs;
         }
     }
+    /// Pliki przeniesione lub przemianowane między skanami: ten sam rozmiar, data i długość, a stara
+    /// ścieżka zniknęła. Ocena, odtworzenia i historia przechodzą na nową ścieżkę. Zwraca pary
+    /// (klucz starej ścieżki, nowa ścieżka) – do poprawienia list.
+    pub fn follow_moved(&mut self, old: &[TrackInfo], new: &[TrackInfo]) -> HashMap<String, String> {
+        let have: HashSet<String> = new.iter().map(|t| key(&t.path)).collect();
+        let before: HashSet<String> = old.iter().map(|t| key(&t.path)).collect();
+        let mut by: HashMap<(u64, u64), Vec<&TrackInfo>> = HashMap::new();
+        for t in new.iter().filter(|t| t.size > 0) {
+            by.entry((t.size, t.modified)).or_default().push(t);
+        }
+        let mut moves: HashMap<String, String> = HashMap::new();
+        let mut used: HashSet<String> = HashSet::new();
+        for o in old {
+            let from = key(&o.path);
+            if have.contains(&from) {
+                continue;
+            }
+            // Kopia na inny dysk bywa w bibliotece, zanim zniknie oryginał – liczy się, gdy nie ma jeszcze statystyk.
+            let mut found = by.get(&(o.size, o.modified)).into_iter().flatten().filter(|t| {
+                let k = key(&t.path);
+                (t.duration - o.duration).abs() < 0.5 && !used.contains(&k) && (!before.contains(&k) || !self.map.contains_key(&k))
+            });
+            // Kilka jednakowych plików – nie wiadomo, który to ten.
+            if let (Some(t), None) = (found.next(), found.next()) {
+                used.insert(key(&t.path));
+                moves.insert(from, t.path.clone());
+            }
+        }
+        if moves.is_empty() {
+            return moves;
+        }
+        for (from, to) in &moves {
+            if let Some(s) = self.map.remove(from) {
+                self.map.entry(key(to)).or_insert(s);
+            }
+        }
+        for (_, k) in &mut self.log {
+            if let Some(to) = moves.get(k) {
+                *k = key(to);
+            }
+        }
+        for r in &mut self.recent {
+            if let Some(to) = moves.get(&key(r)) {
+                *r = to.clone();
+            }
+        }
+        moves
+    }
     pub fn touch_recent(&mut self, p: &str) {
-        self.recent.retain(|r| !r.eq_ignore_ascii_case(p));
+        self.recent.retain(|r| !same(r, p));
         self.recent.insert(0, p.to_string());
         self.recent.truncate(30);
     }
@@ -101,6 +149,21 @@ pub fn day(t: u64) -> u32 {
 
 pub fn key(p: &str) -> String {
     p.to_lowercase()
+}
+
+/// Ten sam tekst bez względu na wielkość liter – także polskich („Ż” i „ż”).
+pub fn same(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// Czy plik leży w folderze `dir` albo w jego podfolderach („D:\Muzyka” nie obejmuje „D:\MuzykaInna”).
+pub fn under(path: &str, dir: &str) -> bool {
+    rel_to(path, dir).is_some()
+}
+
+/// Zostawia tylko pliki leżące w którymś z folderów biblioteki.
+pub fn keep_in(tracks: &mut Vec<TrackInfo>, folders: &[String]) {
+    tracks.retain(|t| folders.iter().any(|f| under(&t.path, f)));
 }
 
 pub fn now_ms() -> u64 {
@@ -137,11 +200,13 @@ pub struct Progress {
     pub found: AtomicUsize,
     pub done: AtomicUsize,
     pub cancel: AtomicBool,
+    /// Foldery zmieniły się w trakcie – po zakończeniu trzeba przejrzeć je jeszcze raz.
+    pub again: AtomicBool,
 }
 
 impl Default for Progress {
     fn default() -> Self {
-        Progress { found: AtomicUsize::new(0), done: AtomicUsize::new(0), cancel: AtomicBool::new(false) }
+        Progress { found: AtomicUsize::new(0), done: AtomicUsize::new(0), cancel: AtomicBool::new(false), again: AtomicBool::new(false) }
     }
 }
 
@@ -154,13 +219,28 @@ fn skip_dir(name: &str) -> bool {
 /// Pliki w folderach – także udziały sieciowe (\\serwer\udział) i dyski zmapowane.
 /// `kind`: 0 – muzyka, 1 – wideo, 2 – wszystko.
 pub fn collect_kind(folders: &[String], kind: u8) -> Vec<PathBuf> {
+    walk(folders, kind).0
+}
+
+/// Pliki w folderach (każdy raz, także gdy jeden folder leży w drugim) i miejsca, których nie dało
+/// się odczytać (np. NAS zniknął w trakcie).
+fn walk(folders: &[String], kind: u8) -> (Vec<PathBuf>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failed = Vec::new();
+    let mut seen = HashSet::new();
     for f in folders {
         let walker = walkdir::WalkDir::new(f)
             .follow_links(true)
             .into_iter()
             .filter_entry(|e| e.depth() == 0 || !e.file_type().is_dir() || !skip_dir(&e.file_name().to_string_lossy()));
-        for e in walker.filter_map(Result::ok) {
+        for e in walker {
+            let e = match e {
+                Ok(e) => e,
+                Err(e) => {
+                    failed.push(e.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone()));
+                    continue;
+                }
+            };
             let p = e.path();
             if !e.file_type().is_file() {
                 continue;
@@ -170,12 +250,12 @@ pub fn collect_kind(folders: &[String], kind: u8) -> Vec<PathBuf> {
                 1 => meta::is_video(p),
                 _ => meta::is_media(p),
             };
-            if ok {
+            if ok && seen.insert(key(&p.to_string_lossy())) {
                 out.push(p.to_path_buf());
             }
         }
     }
-    out
+    (out, failed)
 }
 
 /// Wszystkie pliki multimedialne (`audio_only` – bez wideo).
@@ -191,8 +271,9 @@ pub fn reachable(folder: &str) -> bool {
 /// Pełne skanowanie: niezmienione pliki (rozmiar + data) biorą tagi z poprzedniego stanu.
 /// Niedostępne foldery (np. wyłączony NAS) zachowują poprzednie wpisy zamiast znikać z biblioteki.
 pub fn scan(folders: &[String], old: &[TrackInfo], prog: &Progress, video: bool) -> Vec<TrackInfo> {
-    let (online, offline): (Vec<String>, Vec<String>) = folders.iter().cloned().partition(|f| reachable(f));
-    let files = collect_kind(&online, if video { 1 } else { 0 });
+    let (online, mut offline): (Vec<String>, Vec<String>) = folders.iter().cloned().partition(|f| reachable(f));
+    let (files, failed) = walk(&online, if video { 1 } else { 0 });
+    offline.extend(failed);
     prog.found.store(files.len(), Ordering::Relaxed);
     let cache: HashMap<String, &TrackInfo> = old.iter().map(|t| (key(&t.path), t)).collect();
     // Na dyskach sieciowych czas idzie na opóźnienia, nie na procesor – więcej wątków niż rdzeni.
@@ -210,10 +291,16 @@ pub fn scan(folders: &[String], old: &[TrackInfo], prog: &Progress, video: bool)
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(p) = files.get(i) else { break };
                         let ps = p.to_string_lossy();
-                        let md = std::fs::metadata(p).ok();
-                        let size = md.as_ref().map(|m| m.len()).unwrap_or(0);
+                        // Plik był na liście przed chwilą, a teraz się nie otwiera: dawny wpis zostaje.
+                        let Ok(md) = std::fs::metadata(p) else {
+                            part.extend(cache.get(&key(&ps)).map(|t| (*t).clone()));
+                            prog.done.fetch_add(1, Ordering::Relaxed);
+                            continue;
+                        };
+                        let size = md.len();
                         let mt = md
-                            .and_then(|m| m.modified().ok())
+                            .modified()
+                            .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                             .map(|d| d.as_secs())
                             .unwrap_or(0);
@@ -230,9 +317,9 @@ pub fn scan(folders: &[String], old: &[TrackInfo], prog: &Progress, video: bool)
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
     });
     let mut all: Vec<TrackInfo> = results.into_iter().flatten().collect();
-    for f in &offline {
-        let root = key(f);
-        all.extend(old.iter().filter(|t| key(&t.path).starts_with(&root)).cloned());
+    if !offline.is_empty() {
+        let mut seen: HashSet<String> = all.iter().map(|t| key(&t.path)).collect();
+        all.extend(old.iter().filter(|t| offline.iter().any(|f| under(&t.path, f)) && seen.insert(key(&t.path))).cloned());
     }
     if video {
         all.sort_by_key(|t| t.path.to_lowercase());
@@ -255,6 +342,14 @@ pub fn album_order(a: &TrackInfo, b: &TrackInfo) -> std::cmp::Ordering {
         .then(a.path.cmp(&b.path))
 }
 
+/// Nazwa grupy utworów bez danego tagu – wewnętrzna; na ekranie `group_label`.
+pub const UNKNOWN: &str = "(nieznane)";
+
+/// Nazwa grupy do pokazania, w języku programu.
+pub fn group_label(name: &str) -> String {
+    if name == UNKNOWN { crate::tr!("(unknown)").to_string() } else { name.to_string() }
+}
+
 /// Grupa w widoku biblioteki (wykonawca, album, gatunek, rok, folder).
 #[derive(Clone, Debug, Default)]
 pub struct Group {
@@ -275,7 +370,7 @@ pub fn group_by(tracks: &[TrackInfo], kind: &str) -> Vec<Group> {
             "year" => (if t.year > 0 { t.year.to_string() } else { String::new() }, String::new()),
             _ => (Path::new(&t.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), String::new()),
         };
-        let k = if k.trim().is_empty() { "(nieznane)".to_string() } else { k };
+        let k = if k.trim().is_empty() { UNKNOWN.to_string() } else { k };
         let id = format!("{}\u{1}{}", k.to_lowercase(), if kind == "album" { sub.to_lowercase() } else { String::new() });
         let g = map.entry(id).or_insert_with(|| Group { name: k.clone(), sub: sub.clone(), first: t.path.clone(), ..Default::default() });
         g.count += 1;
@@ -292,16 +387,16 @@ pub fn group_by(tracks: &[TrackInfo], kind: &str) -> Vec<Group> {
 
 /// Utwory należące do grupy.
 pub fn in_group<'a>(tracks: &'a [TrackInfo], kind: &str, name: &str, sub: &str) -> Vec<&'a TrackInfo> {
-    let unknown = name == "(nieznane)";
-    let eq = |v: &str| if unknown { v.trim().is_empty() } else { v.eq_ignore_ascii_case(name) };
+    let unknown = name == UNKNOWN;
+    let eq = |v: &str| if unknown { v.trim().is_empty() } else { same(v, name) };
     tracks
         .iter()
         .filter(|t| match kind {
             "artist" => eq(if t.album_artist.is_empty() { &t.artist } else { &t.album_artist }),
-            "album" => eq(&t.album) && (if t.album_artist.is_empty() { &t.artist } else { &t.album_artist }).eq_ignore_ascii_case(sub),
+            "album" => eq(&t.album) && same(if t.album_artist.is_empty() { &t.artist } else { &t.album_artist }, sub),
             "genre" => eq(&t.genre),
             "year" => if unknown { t.year == 0 } else { t.year.to_string() == name },
-            _ => Path::new(&t.path).parent().map(|p| p.to_string_lossy().eq_ignore_ascii_case(name)).unwrap_or(false),
+            _ => Path::new(&t.path).parent().map(|p| same(&p.to_string_lossy(), name)).unwrap_or(false),
         })
         .collect()
 }
@@ -309,11 +404,15 @@ pub fn in_group<'a>(tracks: &'a [TrackInfo], kind: &str, name: &str, sub: &str) 
 /// Część ścieżki za folderem `dir` (bez separatora), gdy plik leży w nim albo głębiej.
 fn rel_to<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     let dir = dir.trim_end_matches(['\\', '/']);
-    let head = path.get(..dir.len())?;
-    if !head.eq_ignore_ascii_case(dir) || !matches!(path.as_bytes().get(dir.len()), Some(b'\\' | b'/')) {
-        return None;
+    // Znak po znaku: mała i wielka litera mogą zajmować różną liczbę bajtów.
+    let mut rest = path.chars();
+    for d in dir.chars() {
+        let p = rest.next()?;
+        if p != d && !p.to_lowercase().eq(d.to_lowercase()) {
+            return None;
+        }
     }
-    Some(&path[dir.len() + 1..])
+    rest.as_str().strip_prefix(['\\', '/'])
 }
 
 /// Wszystkie pliki w folderze i jego podfolderach.
@@ -504,6 +603,70 @@ mod tests {
         assert_eq!(names, vec![(r"D:\Muzyka\Jazz", 1), (r"D:\Muzyka\Rock", 2)]);
         assert_eq!(in_tree(&v, r"d:\muzyka").len(), 4);
         assert_eq!(in_tree(&v, r"D:\Muzyka\Rock").len(), 2);
+    }
+
+    #[test]
+    fn polskie_litery_w_grupach() {
+        let a = |p: &str, artist: &str, album: &str| TrackInfo { artist: artist.into(), album: album.into(), genre: artist.into(), ..t(p) };
+        let v = vec![a(r"D:\1.mp3", "ŻYWIOŁAK", "ŚWIT"), a(r"D:\2.mp3", "Żywiołak", "Świt"), a(r"D:\3.mp3", "Inny", "Świt")];
+        for kind in ["artist", "album", "genre"] {
+            for g in group_by(&v, kind) {
+                // Kafelek pokazuje tyle utworów, ile jest po wejściu do środka.
+                assert_eq!(in_group(&v, kind, &g.name, &g.sub).len(), g.count, "{kind}: {}", g.name);
+            }
+        }
+        assert_eq!(group_by(&v, "artist").len(), 2);
+    }
+
+    #[test]
+    fn przeniesiony_plik_zachowuje_statystyki() {
+        let f = |p: &str, size: u64| TrackInfo { size, modified: 7, ..t(p) };
+        let old = vec![f(r"D:\Muzyka\a.mp3", 100), f(r"D:\Muzyka\b.mp3", 200), f(r"D:\Muzyka\c.mp3", 300)];
+        let new = vec![f(r"D:\Muzyka\Rock\A.mp3", 100), f(r"D:\Muzyka\b.mp3", 200), f(r"D:\x\1.mp3", 300), f(r"D:\x\2.mp3", 300)];
+        let mut s = Stats::default();
+        s.entry(&old[0].path).rating = 5;
+        s.touch_recent(&old[0].path);
+        let moves = s.follow_moved(&old, &new);
+        // Dwie jednakowe kopie „c” – bez zgadywania.
+        assert_eq!(moves.len(), 1);
+        assert_eq!(s.get(&new[0].path).rating, 5);
+        assert_eq!(s.get(&old[0].path).rating, 0);
+        assert_eq!(s.recent, vec![new[0].path.clone()]);
+    }
+
+    #[test]
+    fn folder_z_polskimi_literami() {
+        assert!(under(r"D:\MUZYKA ŁÓDŹ\a.mp3", r"d:\muzyka łódź\"));
+        assert!(!under(r"D:\MuzykaInna\a.mp3", r"D:\Muzyka"));
+        assert!(!under(r"D:\Muzyka", r"D:\Muzyka"));
+    }
+
+    #[test]
+    fn usuniecie_folderu_zostawia_podobne() {
+        let mut v = vec![t(r"D:\Muzyka\a.mp3"), t(r"D:\Muzyka\Rock\b.mp3"), t(r"D:\MuzykaInna\c.mp3")];
+        keep_in(&mut v, &[r"D:\MuzykaInna".into(), r"D:\Muzyka\Rock".into()]);
+        let left: Vec<&str> = v.iter().map(|t| t.path.as_str()).collect();
+        assert_eq!(left, vec![r"D:\Muzyka\Rock\b.mp3", r"D:\MuzykaInna\c.mp3"]);
+    }
+
+    #[test]
+    fn niedostepne_foldery_zostaja_raz() {
+        // Oba foldery nie istnieją, a jeden leży w drugim – wpisy zostają, ale bez powtórzeń.
+        let root = r"Z:\openmp-brak-takiego-folderu";
+        let old = vec![t(&format!(r"{root}\a.mp3")), t(&format!(r"{root}\Rock\b.mp3")), t(&format!(r"{root}2\c.mp3"))];
+        let got = scan(&[root.into(), format!(r"{root}\Rock")], &old, &Progress::default(), false);
+        assert_eq!(got.len(), 2);
+    }
+
+    #[test]
+    fn zagniezdzone_foldery_bez_powtorzen() {
+        let dir = std::env::temp_dir().join(format!("openmp-test-{}", std::process::id()));
+        let sub = dir.join("Rock");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("a.mp3"), b"x").unwrap();
+        let files = collect_kind(&[dir.to_string_lossy().into_owned(), sub.to_string_lossy().into_owned()], 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(files.len(), 1);
     }
 }
 

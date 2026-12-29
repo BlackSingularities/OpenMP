@@ -395,6 +395,13 @@ impl Mpv {
             .unwrap_or_default()
     }
 
+    /// Nazwa urządzenia w mpv dla nazwy z Windows (ta sama, którą pokazują ustawienia); „auto”,
+    /// gdy nic nie wybrano albo urządzenia teraz nie ma.
+    pub fn audio_device(&self, name: Option<&str>) -> String {
+        let Some(name) = name else { return "auto".into() };
+        pick_device(&self.get_str("audio-device-list").unwrap_or_default(), name).unwrap_or_else(|| "auto".into())
+    }
+
     /// Rozdziały: (czas, tytuł).
     pub fn chapters(&self) -> Vec<(f64, String)> {
         let Some(js) = self.get_str("chapter-list") else { return Vec::new() };
@@ -402,5 +409,34 @@ impl Mpv {
         v.as_array()
             .map(|a| a.iter().map(|c| (c["time"].as_f64().unwrap_or(0.0), c["title"].as_str().unwrap_or("").to_string())).collect())
             .unwrap_or_default()
+    }
+}
+
+/// Szuka w `audio-device-list` wyjścia WASAPI o podanej nazwie.
+fn pick_device(list: &str, name: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(list).ok()?;
+    v.as_array()?
+        .iter()
+        .filter(|d| d["description"].as_str() == Some(name))
+        .filter_map(|d| d["name"].as_str())
+        .find(|n| n.starts_with("wasapi/"))
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urzadzenie_po_nazwie_z_windows() {
+        let list = r#"[
+            {"name":"auto","description":"Autoselect device"},
+            {"name":"openal/Słuchawki (USB)","description":"Słuchawki (USB)"},
+            {"name":"wasapi/{aa}","description":"Głośniki (Realtek)"},
+            {"name":"wasapi/{bb}","description":"Słuchawki (USB)"}
+        ]"#;
+        assert_eq!(pick_device(list, "Słuchawki (USB)").as_deref(), Some("wasapi/{bb}"));
+        assert_eq!(pick_device(list, "Odłączone"), None);
+        assert_eq!(pick_device("", "Słuchawki (USB)"), None);
     }
 }

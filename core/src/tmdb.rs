@@ -1,4 +1,4 @@
-//! TMDB: polskie tytuły, opisy, gatunki, oceny i plakaty filmów oraz seriali.
+//! TMDB: tytuły w języku programu, opisy, gatunki, oceny i plakaty filmów oraz seriali.
 //! Działa po wpisaniu klucza API (themoviedb.org) w ustawieniach. Wyniki trzymane w pamięci
 //! podręcznej – każdy plik pyta TMDB tylko raz.
 
@@ -42,7 +42,7 @@ impl Info {
             v.push(crate::tr!("Directed by: {}", self.director));
         }
         if !self.cast.is_empty() {
-            v.push(format!("Obsada: {}", self.cast));
+            v.push(crate::tr!("Cast: {}", self.cast));
         }
         v.join("  ·  ")
     }
@@ -72,6 +72,21 @@ fn cache_dir() -> PathBuf {
     d
 }
 
+/// Język opisów – taki jak język programu.
+fn lang() -> &'static str {
+    match crate::i18n::current() {
+        "pl" => "pl-PL",
+        "en" => "en-US",
+        other => other,
+    }
+}
+
+/// Zapamiętany wynik dla pliku; polskie zachowują dawną nazwę.
+fn info_file(file: &Path) -> PathBuf {
+    let h = hash(&file.to_string_lossy());
+    cache_dir().join(if lang() == "pl-PL" { format!("{h}.json") } else { format!("{h}-{}.json", lang()) })
+}
+
 fn hash(s: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -93,7 +108,7 @@ pub fn set_query(file: &Path, query: &str) {
         o.insert(k, query.trim().to_string());
     }
     let _ = std::fs::write(cache_dir().join("overrides.json"), serde_json::to_vec(&o).unwrap_or_default());
-    let _ = std::fs::remove_file(cache_dir().join(format!("{}.json", hash(&file.to_string_lossy()))));
+    let _ = std::fs::remove_file(info_file(file));
 }
 
 /// Tytuł, którego program szuka dla pliku (do poprawienia ręcznie).
@@ -150,13 +165,14 @@ fn enc(s: &str) -> String {
 
 /// Opis filmu albo serialu dla pliku (z pamięci podręcznej albo z TMDB).
 pub fn lookup(file: &Path) -> Option<Info> {
-    let cfile = cache_dir().join(format!("{}.json", hash(&file.to_string_lossy())));
+    let cfile = info_file(file);
     if let Ok(b) = std::fs::read(&cfile) {
         if let Ok(i) = serde_json::from_slice::<Info>(&b) {
             return i.found.then_some(i);
         }
     }
     let key = key()?;
+    let lang = lang();
     let (mut title, mut year, series) = guess(file);
     if let Some(q) = overrides().get(&file.to_string_lossy().to_lowercase()) {
         // „Tytuł 2009” – rok na końcu jest osobno.
@@ -171,14 +187,16 @@ pub fn lookup(file: &Path) -> Option<Info> {
         return None;
     }
     let kind = if series { "tv" } else { "movie" };
-    let mut url = format!("https://api.themoviedb.org/3/search/{kind}?api_key={key}&language=pl-PL&query={}", enc(&title));
+    let mut url = format!("https://api.themoviedb.org/3/search/{kind}?api_key={key}&language={lang}&query={}", enc(&title));
     if let Some(y) = year {
         url.push_str(&format!("&{}={y}", if series { "first_air_date_year" } else { "year" }));
     }
     let res = get(&url)?;
     let mut info = Info::default();
     if let Some(id) = res["results"].get(0).and_then(|r| r["id"].as_u64()) {
-        if let Some(d) = get(&format!("https://api.themoviedb.org/3/{kind}/{id}?api_key={key}&language=pl-PL&append_to_response=credits")) {
+        // Zerwane połączenie (`?`) to nie „nie znaleziono” – bez zapamiętywania.
+        let d = get(&format!("https://api.themoviedb.org/3/{kind}/{id}?api_key={key}&language={lang}&append_to_response=credits"))?;
+        {
             info.found = true;
             info.title = d[if series { "name" } else { "title" }].as_str().unwrap_or_default().to_string();
             let date = d[if series { "first_air_date" } else { "release_date" }].as_str().unwrap_or_default();

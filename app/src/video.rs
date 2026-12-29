@@ -68,6 +68,8 @@ pub fn create(s: &Settings) -> Result<Mpv, String> {
         ("osc", "no"),
         ("osd-level", "0"),
         ("audio-display", "no"),
+        // Karta zniknęła albo jest zajęta: film gra dalej, a `audio_watch` przywraca dźwięk.
+        ("audio-fallback-to-null", "yes"),
         ("cursor-autohide", "no"),
         ("screenshot-directory", &shots),
         ("screenshot-format", "png"),
@@ -85,33 +87,37 @@ pub fn create(s: &Settings) -> Result<Mpv, String> {
     Ok(m)
 }
 
-/// yt-dlp dla linków z serwisów wideo: z systemu (PATH), a gdy go nie ma – własna kopia
-/// w pamięci podręcznej programu, pobierana z oficjalnych wydań i odświeżana co tydzień.
-fn ytdlp(m: &Mpv) {
-    let in_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("yt-dlp.exe").exists()));
-    if in_path {
+/// Wyjście dźwięku wybrane w ustawieniach – to samo co w silniku muzyki. Zwraca, czy się zmieniło.
+pub fn apply_device(m: &Mpv, s: &Settings) -> bool {
+    let want = m.audio_device(s.device.as_deref());
+    if m.get_str("audio-device").as_deref() == Some(want.as_str()) {
+        return false;
+    }
+    m.set("audio-device", &want);
+    true
+}
+
+/// Dźwięk trafił donikąd (odłączone słuchawki, karta zajęta przez chwilę): kilka prób na wybranym
+/// wyjściu, a gdy go już nie ma – na domyślnym.
+fn audio_watch(app: &mut App, m: &Mpv) {
+    if m.get_str("current-ao").as_deref() != Some("null") {
+        app.audio_tries = 0;
         return;
     }
-    let exe = openmp_core::paths::cache().join("yt-dlp.exe");
-    if exe.exists() {
-        m.set("script-opts", &format!("ytdl_hook-ytdl_path={}", exe.display()));
-    }
-    let stale = std::fs::metadata(&exe).and_then(|x| x.modified()).ok().and_then(|t| t.elapsed().ok()).map(|e| e > Duration::from_secs(7 * 86_400)).unwrap_or(true);
-    if !stale {
+    if app.audio_tries >= 6 {
         return;
     }
-    let m = m.clone();
-    std::thread::spawn(move || {
-        use std::io::Read;
-        let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-        let Ok(resp) = ureq::get(url).set("User-Agent", "OpenMP").call() else { return };
-        let mut buf = Vec::new();
-        if resp.into_reader().take(64 << 20).read_to_end(&mut buf).is_err() || buf.len() < 1 << 20 || !buf.starts_with(b"MZ") {
-            return;
-        }
-        openmp_core::paths::write_atomic(&exe, &buf);
+    app.audio_tries += 1;
+    if !apply_device(m, &app.s) {
+        m.command_async(&["ao-reload"]);
+    }
+}
+
+/// Wskazuje mpv własną kopię yt-dlp, jeśli jest (pobiera ją `player::fetch_ytdlp`, gdy okaże się potrzebna).
+pub fn ytdlp(m: &Mpv) {
+    if let Some(exe) = openmp_core::ytdlp::path() {
         m.set("script-opts", &format!("ytdl_hook-ytdl_path={}", exe.display()));
-    });
+    }
 }
 
 /// Drugi, niewidoczny odtwarzacz – klatki do podglądu nad paskiem przewijania.
@@ -1233,7 +1239,7 @@ pub fn fetch_sub(app: &mut App) {
     app.osd(tr!("Searching for subtitles…"));
     let path = c.info.path.clone();
     std::thread::spawn(move || {
-        let res = openmp_core::opensubs::fetch(std::path::Path::new(&path), "pl");
+        let res = openmp_core::opensubs::fetch(std::path::Path::new(&path), openmp_core::i18n::current());
         let _ = slint::invoke_from_event_loop(move || {
             later(move |app| match res {
                 Ok(p) => {
@@ -1466,6 +1472,7 @@ fn slow_tick(app: &mut App) {
     if !app.cur.as_ref().is_some_and(|c| c.backend == Backend::Mpv && c.item != 0) {
         return;
     }
+    audio_watch(app, &m);
     let v = ui.global::<Video>();
     let (pos, dur) = crate::player::position(app);
     if dur > 0.0 {

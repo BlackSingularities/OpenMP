@@ -1013,7 +1013,7 @@ msgid "Videos from streaming sites (yt-dlp)"
 msgstr ""
 
 #: app/ui/dialogs.slint:1335
-msgid "Links to YouTube and other sites – the program downloads and updates yt-dlp itself"
+msgid "Links to YouTube and other sites – if a link does not open, the program downloads yt-dlp from its official releases on GitHub and checks its checksum"
 msgstr ""
 
 #: app/ui/dialogs.slint:1340
@@ -1273,7 +1273,7 @@ msgid "Backup"
 msgstr ""
 
 #: app/ui/dialogs.slint:1679
-msgid "Settings, playlists, favorites, ratings and statistics in one file – also for moving to another computer"
+msgid "Settings, playlists, favorites, ratings and statistics in one file – also for moving to another computer. The file contains your API keys in plain text, so do not share it"
 msgstr ""
 
 #: app/ui/dialogs.slint:1683
@@ -3858,4 +3858,55 @@ msgid "What to do with the last track, from where you left off"
 msgstr ""
 
 msgid "Nothing"
+msgstr ""
+
+msgid "Analyzing… 0 of {}"
+msgstr ""
+
+msgid "Downloading yt-dlp to open this link…"
+msgstr ""
+
+msgid "Could not download yt-dlp: {}"
+msgstr ""
+
+msgid "Clearing the cache…"
+msgstr ""
+
+msgid "Cache cleared: {} MB"
+msgstr ""
+
+msgid "(unknown)"
+msgstr ""
+
+msgid "The file has no tags"
+msgstr ""
+
+msgid "Subtitle search failed: {}"
+msgstr ""
+
+msgid "Subtitle download failed: {}"
+msgstr ""
+
+msgid "Cast: {}"
+msgstr ""
+
+msgid "The release has no installer checksum"
+msgstr ""
+
+msgid "Could not confirm the update on GitHub: {}"
+msgstr ""
+
+msgid "The update differs from the release on GitHub – update aborted"
+msgstr ""
+
+msgid "The downloaded file's checksum does not match"
+msgstr ""
+
+msgid "Downloaded covers, posters and lyrics"
+msgstr ""
+
+msgid "Kept on disk up to 512 MB – the oldest are removed automatically"
+msgstr ""
+
+msgid "OpenMP is MIT-licensed; the bundled libmpv with FFmpeg is GPL-licensed. License texts are in the program folder."
 msgstr ""

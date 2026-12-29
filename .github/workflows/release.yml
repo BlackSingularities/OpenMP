@@ -30,22 +30,30 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Testy rdzenia
-        run: cargo test --release -p openmp-core
+        run: cargo test --release --locked -p openmp-core
 
       - name: Budowanie OpenMP
         env:
           OPENMP_VERSION: ${{ steps.ver.outputs.version }}
-        run: cargo build --release -p openmp
+        run: cargo build --release --locked -p openmp
 
       # libmpv (wideo) z kompilacji shinchiro/mpv-winbuild-cmake – wersja x86_64 zgodna z każdym procesorem 64-bit.
+      # Przypięte wydanie i suma: nowszą wersję wybieramy świadomie, zmieniając wszystkie trzy wartości
+      # (i wpis w THIRD-PARTY.md).
       - name: libmpv
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          MPV_TAG: '20261210'
+          MPV_FILE: mpv-dev-x86_64-20261210-git-afd386480c.7z
+          MPV_SHA256: 9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
         run: |
           New-Item -ItemType Directory mpv, dist | Out-Null
-          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern 'mpv-dev-x86_64-2*.7z' --dir mpv
-          7z e (Get-ChildItem mpv/*.7z | Select-Object -First 1).FullName -ompv libmpv-2.dll -y | Out-Null
+          gh release download $env:MPV_TAG --repo shinchiro/mpv-winbuild-cmake --pattern $env:MPV_FILE --dir mpv
+          if ($LASTEXITCODE -ne 0) { throw "Nie pobrano paczki mpv" }
+          $hash = (Get-FileHash "mpv/$env:MPV_FILE" -Algorithm SHA256).Hash
+          if ($hash -ne $env:MPV_SHA256) { throw "Zła suma paczki mpv: $hash" }
+          7z e "mpv/$env:MPV_FILE" -ompv libmpv-2.dll -y | Out-Null
           if (-not (Test-Path mpv/libmpv-2.dll)) { throw "Brak libmpv-2.dll w paczce mpv" }
           Copy-Item mpv/libmpv-2.dll dist/
           Copy-Item target/release/OpenMP.exe dist/
@@ -97,5 +105,5 @@ jobs:
             $m = [regex]::Match($text, "(?ms)^## \[?$([regex]::Escape($v))\]?[^\n]*\n(.*?)(?=^## |\z)")
             if ($m.Success) { $notes = $m.Groups[1].Value.Trim() }
           }
-          $notes += "`n`n**OpenMP-Setup-$v.exe** – instalator dla bieżącego użytkownika (bez uprawnień administratora); kolejne wersje program pobiera sam.`n`nPomysł i wykonanie: Adam Rędzikowski · [redzikowski.com](https://redzikowski.com) · [Postaw kawę](https://buycoffee.to/adamredzikowski) · [PayPal](https://paypal.me/AdamRedzikowski)"
+          $notes += "`n`n**OpenMP-Setup-$v.exe** – instalator dla wszystkich użytkowników komputera (wymaga uprawnień administratora); kolejne wersje program pobiera sam.`n`nPomysł i wykonanie: Adam Rędzikowski · [redzikowski.com](https://redzikowski.com) · [Postaw kawę](https://buycoffee.to/adamredzikowski) · [PayPal](https://paypal.me/AdamRedzikowski)"
           gh release create "${{ github.ref_name }}" out/* --title "OpenMP $v" --notes $notes

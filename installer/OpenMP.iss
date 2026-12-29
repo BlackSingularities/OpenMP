@@ -14,7 +14,8 @@ AppPublisher=Adam Rędzikowski
 AppPublisherURL=https://redzikowski.com
 AppSupportURL=https://redzikowski.com
 AppCopyright=Pomysł i wykonanie: Adam Rędzikowski · redzikowski.com
-DefaultDirName={localappdata}\Programs\OpenMP
+; Program instaluje się dla wszystkich, więc w Program Files; istniejąca instalacja zostaje w swoim folderze.
+DefaultDirName={autopf}\OpenMP
 DefaultGroupName=OpenMP
 DisableProgramGroupPage=yes
 DisableDirPage=auto
@@ -61,6 +62,9 @@ Name: "assocvideo"; Description: "{cm:AssocVideo}"; GroupDescription: "{cm:Assoc
 [Files]
 Source: "..\dist\OpenMP.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "OpenMP-LICENSE.txt"; Flags: ignoreversion
+Source: "..\THIRD-PARTY.md"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\OpenMP"; Filename: "{app}\OpenMP.exe"

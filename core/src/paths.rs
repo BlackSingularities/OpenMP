@@ -216,6 +216,119 @@ mod dpapi {
     }
 }
 
+/// Czy ścieżka prowadzi na dysk sieciowy: `\\serwer\udział` albo zmapowaną literę.
+pub fn is_remote(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    if s.starts_with(r"\\") {
+        return !s.starts_with(r"\\?\") || s.starts_with(r"\\?\UNC\");
+    }
+    let mut c = s.chars();
+    match (c.next(), c.next()) {
+        (Some(d), Some(':')) if d.is_ascii_alphabetic() => winfs::remote_drive(d),
+        _ => false,
+    }
+}
+
+/// Podmienia `path` gotowym plikiem `new` (ten sam folder): oryginał jest cały aż do podmiany,
+/// a data utworzenia, uprawnienia i atrybuty zostają.
+pub fn replace_file(path: &Path, new: &Path) -> std::io::Result<()> {
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(new) {
+        let _ = f.sync_all();
+    }
+    if winfs::replace(path, new) {
+        return Ok(());
+    }
+    // Plik otwarty bez zgody na podmianę (np. gra w innym programie) – zapis w miejscu z gotowej kopii.
+    std::fs::copy(new, path)?;
+    let _ = std::fs::remove_file(new);
+    Ok(())
+}
+
+#[cfg(windows)]
+mod winfs {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+        fn ReplaceFileW(old: *const u16, new: *const u16, backup: *const u16, flags: u32, exclude: *mut c_void, reserved: *mut c_void) -> i32;
+    }
+
+    const DRIVE_REMOTE: u32 = 4;
+    const IGNORE_MERGE_ERRORS: u32 = 2;
+
+    fn wide(p: &Path) -> Vec<u16> {
+        p.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    pub fn remote_drive(letter: char) -> bool {
+        let root = wide(Path::new(&format!("{letter}:\\")));
+        unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+    }
+
+    pub fn replace(old: &Path, new: &Path) -> bool {
+        let (o, n) = (wide(old), wide(new));
+        unsafe { ReplaceFileW(o.as_ptr(), n.as_ptr(), std::ptr::null(), IGNORE_MERGE_ERRORS, std::ptr::null_mut(), std::ptr::null_mut()) != 0 }
+    }
+}
+
+#[cfg(not(windows))]
+mod winfs {
+    use std::path::Path;
+    pub fn remote_drive(_: char) -> bool {
+        false
+    }
+    pub fn replace(old: &Path, new: &Path) -> bool {
+        std::fs::rename(new, old).is_ok()
+    }
+}
+
+/// Foldery z rzeczami pobranymi albo wyliczonymi – zawsze da się je odtworzyć.
+const CACHES: [&str; 6] = ["thumbs", "covers-thumbs", "covers", "station-icons", "tmdb", "lyrics"];
+
+/// Górna granica pobranych okładek, miniatur, plakatów i tekstów.
+pub const CACHE_LIMIT: u64 = 512 << 20;
+
+fn cache_files(root: &Path) -> Vec<(std::time::SystemTime, u64, PathBuf)> {
+    let mut v = Vec::new();
+    for d in CACHES {
+        for e in std::fs::read_dir(root.join(d)).into_iter().flatten().flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            // Tytuły filmów wpisane ręcznie to dane użytkownika, nie pamięć podręczna.
+            if m.is_file() && e.file_name() != "overrides.json" {
+                v.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()));
+            }
+        }
+    }
+    v
+}
+
+fn trim(root: &Path, limit: u64) -> u64 {
+    let mut files = cache_files(root);
+    files.sort();
+    let mut left: u64 = files.iter().map(|f| f.1).sum();
+    let mut freed = 0;
+    for (_, size, p) in files {
+        if left <= limit && limit > 0 {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            left -= size;
+            freed += size;
+        }
+    }
+    freed
+}
+
+/// Usuwa najstarsze pobrane pliki ponad `limit` bajtów (0 – wszystkie) i pobrane instalatory
+/// poprzednich aktualizacji. Zwraca liczbę zwolnionych bajtów.
+pub fn trim_cache(limit: u64) -> u64 {
+    let _ = std::fs::remove_dir_all(cache().join("update"));
+    trim(&cache(), limit)
+}
+
 /// Dziennik programu (awarie, zamknięcie) w %LOCALAPPDATA%\OpenMP\openmp.log – ostatnie ~256 KB.
 pub fn log(msg: &str) {
     use std::io::Write;
@@ -226,5 +339,46 @@ pub fn log(msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(f, "[{t}] [{}] {msg}", std::process::id());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn udzialy_sieciowe() {
+        assert!(is_remote(Path::new(r"\\nas\muzyka\a.flac")));
+        assert!(is_remote(Path::new(r"\\?\UNC\nas\muzyka\a.flac")));
+        assert!(!is_remote(Path::new(r"\\?\C:\a.flac")));
+        assert!(!is_remote(Path::new("a.flac")));
+    }
+
+    #[test]
+    fn pamiec_podreczna_ma_granice() {
+        let root = std::env::temp_dir().join(format!("openmp-cache-{}", std::process::id()));
+        let dir = root.join("tmdb");
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["a.jpg", "b.jpg", "c.jpg", "overrides.json"] {
+            std::fs::write(dir.join(n), [0u8; 100]).unwrap();
+        }
+        assert_eq!(trim(&root, 250), 100);
+        assert_eq!(trim(&root, 0), 200);
+        let left = dir.join("overrides.json").exists();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(left);
+    }
+
+    #[test]
+    fn podmiana_pliku() {
+        let dir = std::env::temp_dir().join(format!("openmp-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.mp3"), dir.join("a.tmp"));
+        std::fs::write(&a, b"stary").unwrap();
+        std::fs::write(&b, b"nowy").unwrap();
+        replace_file(&a, &b).unwrap();
+        let got = (std::fs::read(&a).unwrap(), b.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, (b"nowy".to_vec(), false));
     }
 }

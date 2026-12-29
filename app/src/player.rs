@@ -61,6 +61,10 @@ fn engine_ok(t: &TrackInfo) -> bool {
     !meta::is_url(&t.path) && !meta::is_video(p) && engine::can_play(p)
 }
 
+fn engine_item(app: &App, id: u64, t: &TrackInfo) -> Item {
+    Item { id, path: PathBuf::from(&t.path), gain: gain(app, t), range: (t.start, t.end) }
+}
+
 pub fn track_at(app: &App, list: u64, idx: usize) -> Option<TrackInfo> {
     let li = app.list_index(list)?;
     app.store.lists[li].items.get(idx).cloned()
@@ -89,25 +93,32 @@ pub fn play(app: &mut App, list: u64, idx: usize, start: Option<f64>) {
 /// Wspólny start: plik z listy, plik spoza listy albo stacja radiowa.
 pub fn start_track(app: &mut App, list: Option<u64>, idx: usize, t: TrackInfo, station: Option<openmp_core::radio::Station>, start: Option<f64>) {
     save_resume(app);
+    start_with(app, list, idx, t, station, start, false);
+}
+
+/// `force_mpv` – silnik muzyki nie otworzył tego pliku, próbuje mpv.
+fn start_with(app: &mut App, list: Option<u64>, idx: usize, t: TrackInfo, station: Option<openmp_core::radio::Station>, start: Option<f64>, force_mpv: bool) {
     let item = app.next_seq();
     app.pending = None;
     app.ab = (None, None);
     app.icy.clear();
     let path = PathBuf::from(&t.path);
     let video = meta::is_video(&path) || t.video;
-    let use_engine = station.is_none() && engine_ok(&t);
+    let use_engine = !force_mpv && station.is_none() && engine_ok(&t);
     let resume = start.or_else(|| {
         let st = app.stats.get(&t.path);
         let long = video || t.duration > 20.0 * 60.0;
-        (long && app.s.video_resume && st.resume > 10.0).then_some(st.resume)
+        (long && !t.is_part() && app.s.video_resume && st.resume > 10.0).then_some(st.resume)
     });
+    app.load_start = resume.unwrap_or(0.0);
     if use_engine {
         if let Some(m) = &app.mpv {
             m.command_async(&["stop"]);
         }
         app.engine.set_loopback(false);
+        app.engine.yield_card(false);
         crate::video::leave_video(app);
-        app.engine.load(Item { id: item, path: path.clone(), gain: gain(app, &t) }, resume.unwrap_or(0.0));
+        app.engine.load(engine_item(app, item, &t), resume.unwrap_or(0.0));
         ensure_loudness(app, &t, item);
         app.engine.set_paused(app.pause_after_load);
         app.cur = Some(Playing { list, idx, item, info: t.clone(), backend: Backend::Engine, video: false, station: None });
@@ -119,8 +130,12 @@ pub fn start_track(app: &mut App, list: Option<u64>, idx: usize, t: TrackInfo, s
             return;
         };
         app.engine.stop();
+        app.engine.yield_card(true);
+        app.audio_tries = 0;
+        crate::video::apply_device(&m, &app.s);
         m.set("vid", if video { "auto" } else { "no" });
-        m.set("start", &resume.filter(|r| *r > 0.0).map(|r| format!("{r:.2}")).unwrap_or_else(|| "none".into()));
+        m.set("start", &Some(resume.unwrap_or(0.0) + t.start).filter(|r| *r > 0.0).map(|r| format!("{r:.3}")).unwrap_or_else(|| "none".into()));
+        m.set("end", &if t.end > 0.0 { format!("{:.3}", t.end) } else { "none".into() });
         m.set_flag("pause", app.pause_after_load);
         if video {
             // Każdy film zaczyna się bez powiększenia, przesunięcia i obrotu poprzedniego.
@@ -246,8 +261,7 @@ pub fn refresh_next(app: &mut App) {
                 let same = app.pending.as_ref().is_some_and(|p| p.list == l && p.idx == i);
                 if !same {
                     let item = app.next_seq();
-                    let g = gain(app, &t);
-                    app.engine.set_next(Some(Item { id: item, path: PathBuf::from(&t.path), gain: g }));
+                    app.engine.set_next(Some(engine_item(app, item, &t)));
                     ensure_loudness(app, &t, item);
                     app.pending = Some(Pending { item, list: l, idx: i, from_queue: q });
                 }
@@ -456,7 +470,14 @@ pub fn position(app: &App) -> (f64, f64) {
             (s.pos, dur)
         }
         Some(Backend::Mpv) => match &app.mpv {
-            Some(m) => (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0)),
+            Some(m) => {
+                let (pos, dur) = (m.get_f64("time-pos").unwrap_or(0.0), m.get_f64("duration").unwrap_or(0.0));
+                match app.cur.as_ref().map(|c| &c.info).filter(|t| t.is_part()) {
+                    // Utwór z arkusza CUE – czas liczony od jego początku w pliku.
+                    Some(t) => ((pos - t.start).max(0.0), (if t.end > 0.0 { t.end } else { dur } - t.start).max(0.0)),
+                    None => (pos, dur),
+                }
+            }
             None => (0.0, 0.0),
         },
         None => (0.0, 0.0),
@@ -473,6 +494,7 @@ pub fn seek_abs(app: &mut App, t: f64) {
         }
         Some(Backend::Mpv) => {
             if let Some(m) = &app.mpv {
+                let t = t + app.cur.as_ref().map_or(0.0, |c| c.info.start);
                 m.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
             }
         }
@@ -483,7 +505,7 @@ pub fn seek_abs(app: &mut App, t: f64) {
 pub fn seek_rel(app: &mut App, d: f64) {
     let (pos, dur) = position(app);
     let t = if dur > 0.0 { (pos + d).clamp(0.0, (dur - 0.5).max(0.0)) } else { (pos + d).max(0.0) };
-    if app.cur.as_ref().is_some_and(|c| c.backend == Backend::Mpv) {
+    if app.cur.as_ref().is_some_and(|c| c.backend == Backend::Mpv && !c.info.is_part()) {
         if let Some(m) = &app.mpv {
             m.command_async(&["seek", &format!("{d:.3}"), "relative+exact"]);
         }
@@ -536,7 +558,7 @@ pub fn toggle_mute(app: &mut App) {
 /// Zapamiętuje miejsce w filmie / długim nagraniu.
 pub fn save_resume(app: &mut App) {
     let Some(c) = app.cur.clone() else { return };
-    if c.item == 0 || c.station.is_some() {
+    if c.item == 0 || c.station.is_some() || c.info.is_part() {
         return;
     }
     let (pos, dur) = position(app);
@@ -584,22 +606,11 @@ pub fn tick(app: &mut App) {
                 let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if app.cur.as_ref().is_some_and(|c| c.item == id) {
                     // Silnik nie umie – próbujemy przez mpv.
-                    if let Some(c) = app.cur.clone() {
-                        if app.mpv.is_some() {
-                            let t = c.info.clone();
-                            if let Some(m) = &app.mpv {
-                                app.engine.stop();
-                                m.set("vid", "no");
-                                m.set("start", "none");
-                                m.command_async(&["loadfile", &t.path, "replace"]);
-                                m.set_flag("pause", false);
-                                app.engine.set_loopback(true);
-                            }
-                            if let Some(cc) = &mut app.cur {
-                                cc.backend = Backend::Mpv;
-                            }
-                            continue;
-                        }
+                    if let Some(c) = app.cur.clone().filter(|_| app.mpv.is_some()) {
+                        app.pause_after_load = app.engine.paused();
+                        let start = Some(app.load_start);
+                        start_with(app, c.list, c.idx, c.info, None, start, true);
+                        continue;
                     }
                     app.toast(tr!("Cannot play: {} ({})", name, msg));
                     end_after_error(app);
@@ -662,10 +673,14 @@ pub fn tick(app: &mut App) {
                 MpvEvent::FileLoaded => {
                     app.fail_streak = 0;
                     m.set("start", "none");
+                    app.mpv_loaded = app.cur.as_ref().map_or(0, |c| c.item);
                     crate::video::on_loaded(app);
                 }
                 MpvEvent::EndFile { eof, error } => {
                     if app.cur.as_ref().is_some_and(|c| c.backend == Backend::Mpv && c.item != 0) {
+                        if error && fetch_ytdlp(app) {
+                            continue;
+                        }
                         if error {
                             let name = app.cur.as_ref().map(|c| c.info.display_title()).unwrap_or_default();
                             if app.is_video_mode() {
@@ -727,6 +742,42 @@ pub fn tick(app: &mut App) {
     }
 }
 
+/// Link, którego mpv nie otworzył, a yt-dlp brakuje albo jest stare: pobranie w tle i druga próba.
+/// Raz na sesję; `false` – to nie ten przypadek.
+fn fetch_ytdlp(app: &mut App) -> bool {
+    let Some(c) = app.cur.clone().filter(|c| c.station.is_none()) else { return false };
+    let url = c.info.path.to_lowercase();
+    // Adres zwykłego pliku (np. odcinka podcastu) – yt-dlp nic tu nie zmieni.
+    let file = url.split(['?', '#']).next().is_some_and(|u| meta::is_media(Path::new(u)));
+    if !app.s.ytdl || app.ytdlp_tried || file || !(url.starts_with("http://") || url.starts_with("https://")) || !openmp_core::ytdlp::outdated() {
+        return false;
+    }
+    app.ytdlp_tried = true;
+    app.toast(tr!("Downloading yt-dlp to open this link…"));
+    std::thread::spawn(move || {
+        let res = openmp_core::ytdlp::install();
+        let _ = slint::invoke_from_event_loop(move || {
+            later(move |app| {
+                if let Some(m) = &app.mpv {
+                    crate::video::ytdlp(m);
+                }
+                // W międzyczasie mogło zacząć grać coś innego.
+                if !app.cur.as_ref().is_some_and(|x| x.item == c.item) {
+                    return;
+                }
+                match res {
+                    Ok(()) => start_track(app, c.list, c.idx, c.info, None, None),
+                    Err(e) => {
+                        end_after_error(app);
+                        app.toast(tr!("Could not download yt-dlp: {}", e));
+                    }
+                }
+            });
+        });
+    });
+    true
+}
+
 /// Dodaje pliki (w tle czyta tagi), opcjonalnie gra pierwszy dodany.
 pub fn open_paths(app: &mut App, paths: Vec<String>, play_first: bool, new_list: Option<String>) {
     let list_id = match new_list {
@@ -745,18 +796,7 @@ pub fn open_paths(app: &mut App, paths: Vec<String>, play_first: bool, new_list:
         let add = |p: &Path, out: &mut Vec<TrackInfo>| {
             let ext = meta::ext(p);
             if meta::PLAYLISTS.contains(&ext.as_str()) {
-                for (e, title, dur) in openmp_core::playlist::import(p) {
-                    let mut t = if meta::is_url(&e) { TrackInfo { path: e.clone(), ..Default::default() } } else { meta::read(Path::new(&e)) };
-                    if t.title.is_empty() {
-                        if let Some(tt) = title {
-                            t.title = tt;
-                        }
-                    }
-                    if t.duration <= 0.0 {
-                        t.duration = dur;
-                    }
-                    out.push(t);
-                }
+                out.extend(openmp_core::playlist::import_tracks(p));
             } else if meta::is_media(p) {
                 out.push(meta::read(p));
             }
@@ -814,11 +854,19 @@ pub fn open_url(app: &mut App, url: &str) {
     open_paths(app, vec![url], true, None);
 }
 
+/// Czy pozycja dotyczy już tego utworu – mpv przez chwilę po zmianie podaje czas poprzedniego.
+fn loaded(app: &App, c: &Playing) -> bool {
+    match c.backend {
+        Backend::Engine => app.engine.status().id == Some(c.item),
+        Backend::Mpv => app.mpv_loaded == c.item,
+    }
+}
+
 /// Odtworzenie liczy się (statystyki, „obejrzany”) dopiero po przejściu progu z ustawień;
 /// strumień bez długości – od razu.
 pub fn played_tick(app: &mut App) {
     let Some(c) = app.cur.clone() else { return };
-    if c.item == 0 || c.item == app.counted {
+    if c.item == 0 || c.item == app.counted || !loaded(app, &c) {
         return;
     }
     let (pos, dur) = position(app);
@@ -840,14 +888,14 @@ pub fn scrobble_tick(app: &mut App) {
         return;
     }
     let Some(c) = &app.cur else { return };
-    if c.video || c.station.is_some() || c.item == 0 || c.item == app.scrobbled || !matches!(c.backend, Backend::Engine) {
+    if c.video || c.station.is_some() || c.item == 0 || c.item == app.scrobbled || meta::is_url(&c.info.path) || !loaded(app, c) || !is_playing(app) {
         return;
     }
-    let s = app.engine.status();
-    if s.id != Some(c.item) || s.paused || !openmp_core::listenbrainz::due(s.pos, c.info.duration.max(s.info.duration)) {
+    let (pos, dur) = position(app);
+    if !openmp_core::listenbrainz::due(pos, c.info.duration.max(dur)) {
         return;
     }
-    let at = openmp_core::library::now().saturating_sub(s.pos as u64);
+    let at = openmp_core::library::now().saturating_sub(pos as u64);
     openmp_core::listenbrainz::submit(&app.s.listenbrainz_token, &c.info, at);
     app.scrobbled = c.item;
 }

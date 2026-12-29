@@ -1,0 +1,30 @@
+name: Testy
+
+# Testy rdzenia i sprawdzenie kompilacji programu przy każdej zmianie – bez wydania.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Testy rdzenia
+        run: cargo test --locked -p openmp-core
+
+      - name: Kompilacja programu
+        run: cargo check --locked -p openmp

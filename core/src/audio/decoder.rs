@@ -36,6 +36,10 @@ pub struct Source {
     spec_channels: usize,
     /// Ostatni znany czas (sekundy) – do pozycji po przewinięciu.
     pub time: f64,
+    /// Fragment pliku (utwór z arkusza CUE): początek i koniec w sekundach; `None` – cały plik.
+    range: Option<(f64, f64)>,
+    /// Czas w pliku, przed którym próbki są pomijane – fragment zaczyna się co do próbki.
+    from: f64,
 }
 
 fn codec_name(c: symphonia::core::codecs::CodecType) -> &'static str {
@@ -55,6 +59,20 @@ fn codec_name(c: symphonia::core::codecs::CodecType) -> &'static str {
 }
 
 impl Source {
+    /// Fragment `start`–`end` (0 na końcu – do końca pliku) widziany jak osobny plik: czas od zera,
+    /// własna długość. Bez początku i końca to zwykłe otwarcie całego pliku.
+    pub fn open_range(path: &Path, start: f64, end: f64) -> Result<Source, String> {
+        let mut s = Source::open(path)?;
+        if start > 0.0 || end > 0.0 {
+            let full = s.info.duration;
+            let stop = if end > start { end } else { f64::INFINITY };
+            s.info.duration = if full > 0.0 { (stop.min(full) - start).max(0.0) } else if stop.is_finite() { stop - start } else { 0.0 };
+            s.range = Some((start, stop));
+            s.seek(0.0);
+        }
+        Ok(s)
+    }
+
     pub fn open(path: &Path) -> Result<Source, String> {
         let file = File::open(path).map_err(|e| e.to_string())?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -102,6 +120,8 @@ impl Source {
             buf: None,
             spec_channels: channels,
             time: 0.0,
+            range: None,
+            from: 0.0,
         })
     }
 
@@ -134,13 +154,27 @@ impl Source {
                     buf.copy_interleaved_ref(decoded);
                     let ch = spec.channels.count().max(1);
                     self.spec_channels = ch;
-                    let s = buf.samples();
-                    to_stereo(s, ch, out);
+                    let mut s = buf.samples();
                     let tb = self.format.tracks().iter().find(|t| t.id == self.track_id).and_then(|t| t.codec_params.time_base);
                     if let Some(tb) = tb {
-                        let t = tb.calc_time(packet.ts() + packet.dur());
-                        self.time = t.seconds as f64 + t.frac;
+                        let secs = |ts: u64| {
+                            let t = tb.calc_time(ts);
+                            t.seconds as f64 + t.frac
+                        };
+                        let start = self.range.map_or(0.0, |r| r.0);
+                        self.time = (secs(packet.ts() + packet.dur()) - start).max(0.0);
+                        if let Some((_, end)) = self.range {
+                            let (a, b) = cut(secs(packet.ts()), spec.rate, s.len() / ch, self.from, end);
+                            if secs(packet.ts()) >= end {
+                                return false;
+                            }
+                            if a >= b {
+                                continue;
+                            }
+                            s = &s[a * ch..b * ch];
+                        }
                     }
+                    to_stereo(s, ch, out);
                     return true;
                 }
                 // Uszkodzony pakiet – pomijamy, jak każdy porządny odtwarzacz.
@@ -153,6 +187,9 @@ impl Source {
 
     /// Przewija do `secs`; zwraca faktyczny czas.
     pub fn seek(&mut self, secs: f64) -> f64 {
+        let start = self.range.map_or(0.0, |r| r.0);
+        let secs = secs.max(0.0) + start;
+        self.from = secs;
         let t = Time { seconds: secs.max(0.0) as u64, frac: secs.max(0.0).fract() };
         match self.format.seek(SeekMode::Accurate, SeekTo::Time { time: t, track_id: Some(self.track_id) }) {
             Ok(s) => {
@@ -163,11 +200,19 @@ impl Source {
                     t.seconds as f64 + t.frac
                 })
                 .unwrap_or(secs);
+                // Fragment jest docinany do żądanej chwili, cały plik gra od granicy pakietu.
+                self.time = if self.range.is_some() { secs - start } else { self.time };
                 self.time
             }
             Err(_) => self.time,
         }
     }
+}
+
+/// Która część pakietu (ramki od–do) mieści się w fragmencie; `t0` – czas pierwszej ramki.
+fn cut(t0: f64, rate: u32, frames: usize, from: f64, end: f64) -> (usize, usize) {
+    let at = |t: f64| ((t - t0) * rate as f64).round().clamp(0.0, frames as f64) as usize;
+    (at(from), at(end))
 }
 
 /// Dowolny układ kanałów → stereo (mono podwojone, wielokanałowy zmiksowany w dół).
@@ -329,9 +374,11 @@ impl Resample {
     }
 }
 
-/// Szybkie sprawdzenie, czy Symphonia otworzy plik (inaczej gra mpv).
+/// Czy silnik zna ten format – po rozszerzeniu, bez otwierania pliku (dysk sieciowy zamrażałby
+/// okno). Gdy plik mimo to się nie otworzy, silnik zgłasza błąd i gra mpv.
 pub fn supported(path: &Path) -> bool {
-    Source::open(path).is_ok()
+    const KNOWN: [&str; 17] = ["mp3", "mp2", "mp1", "flac", "ogg", "oga", "m4a", "m4b", "aac", "alac", "wav", "wave", "aif", "aiff", "aifc", "caf", "mka"];
+    KNOWN.contains(&crate::meta::ext(path).as_str())
 }
 
 #[cfg(test)]
@@ -363,6 +410,15 @@ mod tests {
         let mut out = Vec::new();
         r.process(&input, &mut out);
         assert_eq!(out, input);
+    }
+
+    #[test]
+    fn fragment_co_do_probki() {
+        // Pakiet 1000 ramek od 10 s przy 1000 Hz: początek w środku, koniec w środku, poza zakresem.
+        assert_eq!(cut(10.0, 1000, 1000, 10.25, f64::INFINITY), (250, 1000));
+        assert_eq!(cut(10.0, 1000, 1000, 5.0, 10.5), (0, 500));
+        assert_eq!(cut(10.0, 1000, 1000, 5.0, 10.0), (0, 0));
+        assert_eq!(cut(10.0, 1000, 1000, 11.0, 20.0), (1000, 1000));
     }
 
     #[test]

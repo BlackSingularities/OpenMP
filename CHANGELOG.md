@@ -1,5 +1,37 @@
 # Zmiany
 
+## 2.4.0
+
+Odtwarzanie:
+
+- Kolejka, historia i zaznaczenie idą za utworami po sortowaniu, usuwaniu i przesuwaniu na liście.
+- Arkusz CUE dzieli plik z całą płytą na osobne utwory z tytułami i wykonawcami.
+- Film i radio grają na wyjściu dźwięku wybranym w ustawieniach. Zmiana domyślnego wyjścia w Windows przenosi muzykę na nowe urządzenie.
+- Pliki z dysku sieciowego mają większy zapas w buforze, a otwieranie następnego utworu nie przerywa bieżącego.
+- Czas utworu nie rozjeżdża się przy przesuwaniu suwaka szybkości.
+- Odsłuchy Opus, WMA i APE też trafiają do ListenBrainz, a te bez internetu są wysyłane później.
+
+Biblioteka:
+
+- Wyszukiwanie i foldery z polskimi literami działają bez względu na wielkość liter.
+- Usunięty folder nie wraca po skanowaniu, a niedostępny dysk sieciowy nie kasuje wpisów.
+- Plik przeniesiony do innego folderu zachowuje ocenę, odtworzenia i miejsce na listach.
+- Do biblioteki można dodać cały dysk.
+- Edytor tagów zapisuje zmiany w kopii i dopiero gotową podmienia oryginał.
+- Teksty, sprawdzanie brakujących plików i wznowienie utworu przy starcie nie zatrzymują okna na wolnym dysku.
+- Opisy filmów i napisy są w języku programu.
+
+Bezpieczeństwo i prywatność:
+
+- Aktualizacja instaluje się tylko, gdy jej suma zgadza się z wydaniem na GitHubie, i nie przerywa się na wolnym łączu.
+- yt-dlp jest pobierane dopiero, gdy link się bez niego nie otworzy, i sprawdzane sumą kontrolną.
+- Plik wysłany na urządzenie DLNA widzi tylko to urządzenie i tylko do zatrzymania.
+- Pobrane okładki, plakaty i teksty zajmują najwyżej 512 MB; można je usunąć w ustawieniach.
+- Uszkodzony plik MKV nie zajmuje całej pamięci przy czytaniu napisów.
+- Analiza AI działa z modelami, które nie przyjmują temperatury.
+
+Instalator domyślnie wybiera Program Files (dotychczasowe instalacje zostają na miejscu) i zawiera teksty licencji.
+
 ## 2.3.5
 
 - Po wyjściu z pełnego ekranu filmu (i z miniodtwarzacza) lista wraca do tego samego miejsca, zamiast przewijać się na początek.

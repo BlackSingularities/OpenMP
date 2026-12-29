@@ -40,7 +40,7 @@ pub fn fetch(file: &Path, lang: &str) -> Result<PathBuf, String> {
         .set("User-Agent", UA)
         .timeout(std::time::Duration::from_secs(15))
         .call()
-        .map_err(|e| format!("wyszukiwanie: {e}"))?
+        .map_err(|e| crate::tr!("Subtitle search failed: {}", e))?
         .into_json()
         .map_err(|e| e.to_string())?;
     // Najwięcej pobrań – zwykle najlepiej dopasowane.
@@ -61,7 +61,7 @@ pub fn fetch(file: &Path, lang: &str) -> Result<PathBuf, String> {
         .set("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(15))
         .send_json(serde_json::json!({ "file_id": fid }))
-        .map_err(|e| format!("pobieranie: {e}"))?
+        .map_err(|e| crate::tr!("Subtitle download failed: {}", e))?
         .into_json()
         .map_err(|e| e.to_string())?;
     let link = link["link"].as_str().ok_or(crate::tr!("OpenSubtitles returned no link (download limit?)"))?;

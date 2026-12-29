@@ -198,6 +198,7 @@ pub fn save_all(app: &mut App) {
         app.session.list_id = c.list.unwrap_or(0);
         app.session.idx = c.idx;
         app.session.path = if c.station.is_some() { String::new() } else { c.info.path.clone() };
+        app.session.start = c.info.start;
         app.session.pos = if c.item != 0 { crate::player::position(app).0 } else { 0.0 };
     }
     app.session.save();

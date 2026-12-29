@@ -227,6 +227,14 @@ pub struct App {
     /// Barwa obrazu, do której płynnie dąży kolor przewodni.
     pub tint_target: Option<slint::Color>,
     pub video_slow: Instant,
+    /// Próby odzyskania dźwięku mpv po utracie wyjścia.
+    pub audio_tries: u32,
+    /// Miejsce, od którego miał ruszyć bieżący utwór – gdy silnik go nie otworzy, przejmuje je mpv.
+    pub load_start: f64,
+    /// Element (`Playing::item`), który mpv już wczytał.
+    pub mpv_loaded: u64,
+    /// yt-dlp było już pobierane w tej sesji.
+    pub ytdlp_tried: bool,
     pub awake: bool,
     pub icy: String,
     pub pause_after_load: bool,

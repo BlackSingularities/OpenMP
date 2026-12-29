@@ -21,6 +21,10 @@ use super::dsp::{Dsp, DspSettings};
 
 /// Ile dźwięku trzymamy przed kartą (krótko – przewijanie i zmiana utworu są natychmiastowe).
 const AHEAD_SECS: f64 = 0.3;
+/// Zapas dla plików z dysku sieciowego – przetrwa chwilową zadyszkę NAS-a lub Wi-Fi.
+const AHEAD_REMOTE_SECS: f64 = 1.5;
+/// Co ile sprawdzamy, czy Windows nie zmienił wyjścia (nowe domyślne, wrócił wybrany).
+const DEVICE_CHECK: Duration = Duration::from_secs(2);
 /// Długość wygaszenia przy przełączaniu i przewijaniu (bez trzasków).
 const DECLICK_SECS: f64 = 0.03;
 
@@ -32,6 +36,13 @@ pub struct Mark {
     pub info: StreamInfo,
     pub base: f64,
     pub speed: f64,
+}
+
+impl Mark {
+    /// Czas utworu w ramce `frame` strumienia wyjścia.
+    fn at(&self, frame: u64, rate: u32) -> f64 {
+        self.base + frame.saturating_sub(self.frame) as f64 / rate as f64 * self.speed
+    }
 }
 
 struct Ring {
@@ -117,6 +128,8 @@ pub struct Item {
     pub path: PathBuf,
     /// ReplayGain (liniowo, z przedwzmocnieniem i ochroną przed przesterowaniem).
     pub gain: f32,
+    /// Fragment pliku w sekundach (utwór z arkusza CUE); (0, 0) – cały plik.
+    pub range: (f64, f64),
 }
 
 enum Cmd {
@@ -128,6 +141,7 @@ enum Cmd {
     Crossfade(f64),
     Device(Option<String>),
     Loopback(bool),
+    Yield(bool),
     Exclusive(bool),
     Gain(u64, f32),
 }
@@ -235,6 +249,10 @@ impl Engine {
     pub fn set_loopback(&self, on: bool) {
         let _ = self.tx.send(Cmd::Loopback(on));
     }
+    /// Gra mpv: karta zajęta w trybie wyłącznym wraca do miksera Windows, żeby film było słychać.
+    pub fn yield_card(&self, on: bool) {
+        let _ = self.tx.send(Cmd::Yield(on));
+    }
     /// Nowe wzmocnienie utworu `id` (pomiar głośności skończył się w trakcie grania).
     pub fn set_gain(&self, id: u64, gain: f32) {
         let _ = self.tx.send(Cmd::Gain(id, gain));
@@ -293,11 +311,13 @@ struct Track {
     fade_in: usize,
     tmp: Vec<f32>,
     out: Vec<f32>,
+    /// Ile sekund trzymać w buforze wyjścia.
+    ahead: f64,
 }
 
 impl Track {
     fn open(it: &Item, rate: u32, speed: f64) -> Result<Track, String> {
-        let src = Source::open(&it.path)?;
+        let src = Source::open_range(&it.path, it.range.0, it.range.1)?;
         let rs = Resample::new(src.info.rate, rate, speed);
         Ok(Track {
             id: it.id,
@@ -310,6 +330,7 @@ impl Track {
             fade_in: (rate as f64 * DECLICK_SECS) as usize,
             tmp: Vec::new(),
             out: Vec::new(),
+            ahead: if crate::paths::is_remote(&it.path) { AHEAD_REMOTE_SECS } else { AHEAD_SECS },
         })
     }
 
@@ -354,6 +375,9 @@ impl Track {
     }
 }
 
+/// Następny utwór otwierany w osobnym wątku: numer, częstotliwość i szybkość z chwili zlecenia, wynik.
+type Opening = (u64, u32, f64, Receiver<Result<Track, String>>);
+
 struct Worker {
     sh: Arc<Shared>,
     rx: Receiver<Cmd>,
@@ -365,6 +389,8 @@ struct Worker {
     session: Option<windows::Win32::Media::Audio::ISimpleAudioVolume>,
     session_set: f32,
     want_excl: bool,
+    /// Karta oddana mpv – tryb wyłączny czeka na następny utwór silnika.
+    yielded: bool,
     loopback: Option<cpal::Stream>,
     want_loopback: bool,
     rate: u32,
@@ -373,6 +399,10 @@ struct Worker {
     /// Następny utwór czekający na przełączenie karty (tryb wyłączny, inna częstotliwość).
     switch: Option<Track>,
     next_item: Option<Item>,
+    opening: Option<Opening>,
+    /// Nazwa wyjścia, na którym gramy, i ostatnie sprawdzenie, czy nadal jest właściwe.
+    opened: Option<String>,
+    checked: std::time::Instant,
     fade: Option<(usize, usize)>,
     crossfade: f64,
     speed: f64,
@@ -391,6 +421,7 @@ impl Worker {
             session: None,
             session_set: -1.0,
             want_excl: false,
+            yielded: false,
             loopback: None,
             want_loopback: false,
             rate: 48000,
@@ -398,6 +429,9 @@ impl Worker {
             next: None,
             switch: None,
             next_item: None,
+            opening: None,
+            opened: None,
+            checked: std::time::Instant::now(),
             fade: None,
             crossfade: 0.0,
             speed: 1.0,
@@ -454,21 +488,44 @@ impl Worker {
         }
     }
 
+    /// Wybrane wyjście, a gdy go nie ma – domyślne Windows.
+    fn output_device(&self) -> Option<cpal::Device> {
+        let host = cpal::default_host();
+        self.device
+            .as_ref()
+            .and_then(|n| host.output_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(n)))
+            .or_else(|| host.default_output_device())
+    }
+
+    fn output_name(&self) -> Option<String> {
+        self.output_device().and_then(|d| d.name().ok())
+    }
+
+    /// Zmiana domyślnego wyjścia w Windows albo powrót wybranego urządzenia – przechodzimy na nie.
+    fn follow_device(&mut self) {
+        if self.checked.elapsed() < DEVICE_CHECK {
+            return;
+        }
+        self.checked = std::time::Instant::now();
+        let now = self.output_name();
+        if now.is_some() && now != self.opened {
+            self.open_stream();
+            if self.want_loopback {
+                self.open_loopback();
+            }
+        }
+    }
+
     fn open_stream(&mut self) {
+        self.opened = self.output_name();
         self.stream = None;
         self.excl = None;
         self.sh.exclusive.store(false, Ordering::Relaxed);
-        if self.want_excl && self.open_exclusive(self.wanted_rate(), true) {
+        if self.want_excl && !self.yielded && self.open_exclusive(self.wanted_rate(), true) {
             return;
         }
         self.sh.out_bits.store(0, Ordering::Relaxed);
-        let host = cpal::default_host();
-        let dev = self
-            .device
-            .as_ref()
-            .and_then(|n| host.output_devices().ok()?.find(|d| d.name().ok().as_deref() == Some(n)))
-            .or_else(|| host.default_output_device());
-        let Some(dev) = dev else {
+        let Some(dev) = self.output_device() else {
             let _ = self.etx.send(Event::Device(crate::tr!("No audio device").into()));
             return;
         };
@@ -504,8 +561,8 @@ impl Worker {
 
     fn open_loopback(&mut self) {
         self.loopback = None;
-        let host = cpal::default_host();
-        let Some(dev) = host.default_output_device() else { return };
+        // To samo wyjście, na którym gra mpv – inaczej wizualizacja stałaby w miejscu.
+        let Some(dev) = self.output_device() else { return };
         let Ok(cfg) = dev.default_output_config() else { return };
         let ch = cfg.channels() as usize;
         let sh = self.sh.clone();
@@ -563,6 +620,7 @@ impl Worker {
                 std::thread::sleep(Duration::from_millis(300));
                 self.open_stream();
             }
+            self.follow_device();
             self.sync_session();
             self.pump();
         }
@@ -597,6 +655,7 @@ impl Worker {
                 self.switch = None;
                 self.fade = None;
                 self.next = None;
+                self.opening = None;
                 match Track::open(&it, self.rate, self.speed) {
                     Ok(mut t) => {
                         let base = if start > 0.5 { t.src.seek(start) } else { 0.0 };
@@ -642,6 +701,7 @@ impl Worker {
                 self.switch = None;
                 self.cur = None;
                 self.next = None;
+                self.opening = None;
                 self.fade = None;
                 let mut r = self.sh.ring.lock();
                 r.cut(self.rate);
@@ -651,18 +711,19 @@ impl Worker {
             Cmd::Speed(s) => {
                 let s = s.clamp(0.25, 4.0);
                 if (s - self.speed).abs() > 1e-6 {
-                    let pos = self.position();
                     self.speed = s;
-                    if let Some(c) = &mut self.cur {
-                        c.rs.set_speed(s);
-                        let mut r = self.sh.ring.lock();
-                        let m = c.mark(r.written, pos + r.buf.len() as f64 / 2.0 / self.rate as f64, s);
-                        if self.fade.is_none() {
+                    for t in [&mut self.cur, &mut self.next].into_iter().flatten() {
+                        t.rs.set_speed(s);
+                    }
+                    // Nowa szybkość dotyczy tego, co dopiero trafi do bufora: czas na jego końcu
+                    // liczy ostatni znacznik, także gdy sam jeszcze nie zaczął grać.
+                    let mut r = self.sh.ring.lock();
+                    let head = r.marks.back().or(r.cur.as_ref()).map(|m| (m.id, m.at(r.written, self.rate)));
+                    if let Some((id, base)) = head {
+                        if let Some(t) = [&self.cur, &self.next].into_iter().flatten().find(|t| t.id == id) {
+                            let m = t.mark(r.written, base, s);
                             r.marks.push_back(m);
                         }
-                    }
-                    if let Some(n) = &mut self.next {
-                        n.rs.set_speed(s);
                     }
                 }
             }
@@ -677,11 +738,22 @@ impl Worker {
                         t.gain = g;
                     }
                 }
+                if let Some(it) = self.next_item.as_mut().filter(|i| i.id == id) {
+                    it.gain = g;
+                }
             }
             Cmd::Exclusive(on) => {
                 if on != self.want_excl {
                     self.want_excl = on;
                     self.open_stream();
+                }
+            }
+            Cmd::Yield(on) => {
+                if on != self.yielded {
+                    self.yielded = on;
+                    if self.want_excl {
+                        self.open_stream();
+                    }
                 }
             }
             Cmd::Loopback(on) => {
@@ -724,8 +796,31 @@ impl Worker {
             return;
         }
         let Some(it) = self.next_item.clone() else { return };
-        match Track::open(&it, self.rate, self.speed) {
-            Ok(t) => self.next = Some(t),
+        if self.opening.as_ref().is_none_or(|o| o.0 != it.id) {
+            // W osobnym wątku – wolny dysk nie zatrzymuje dopełniania bufora bieżącego utworu.
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            let (item, rate, speed) = (it.clone(), self.rate, self.speed);
+            std::thread::spawn(move || {
+                let _ = tx.send(Track::open(&item, rate, speed));
+            });
+            self.opening = Some((it.id, rate, speed, rx));
+        }
+        let Some((_, rate, speed, rx)) = &self.opening else { return };
+        let same = *rate == self.rate && *speed == self.speed;
+        let got = match rx.try_recv() {
+            Ok(r) => r,
+            Err(crossbeam_channel::TryRecvError::Empty) => return,
+            Err(e) => Err(e.to_string()),
+        };
+        self.opening = None;
+        match got {
+            Ok(mut t) => {
+                if !same {
+                    t.rs = Resample::new(t.src.info.rate, self.rate, self.speed);
+                }
+                t.gain = it.gain;
+                self.next = Some(t);
+            }
             Err(msg) => {
                 self.next_item = None;
                 let _ = self.etx.send(Event::Error { id: it.id, path: it.path, msg });
@@ -733,7 +828,6 @@ impl Worker {
         }
     }
 
-    /// Dopełnia bufor wyjścia do AHEAD_SECS.
     /// Czy utwór wymaga przełączenia karty na inną częstotliwość (tylko tryb wyłączny).
     fn needs_switch(&self, t: &Track) -> bool {
         self.excl.is_some() && t.src.info.rate > 0 && t.src.info.rate != self.rate
@@ -756,11 +850,13 @@ impl Worker {
         self.cur = Some(nx);
     }
 
+    /// Dopełnia bufor wyjścia z zapasem bieżącego utworu.
     fn pump(&mut self) {
         if self.switch.is_some() && self.sh.ring.lock().buf.is_empty() {
             self.finish_switch();
         }
-        let target = (self.rate as f64 * AHEAD_SECS) as usize;
+        let ahead = self.cur.as_ref().map_or(AHEAD_SECS, |c| c.ahead);
+        let target = (self.rate as f64 * ahead) as usize;
         for _ in 0..64 {
             if self.cur.is_none() {
                 return;
@@ -830,6 +926,10 @@ impl Worker {
                     None if c.eof => {
                         // Bez przerwy: następny utwór zaczyna się w tej samej porcji.
                         self.open_next();
+                        if self.next.is_none() && self.next_item.is_some() && self.opening.is_some() {
+                            // Następny jeszcze się otwiera – dokończymy przejście, gdy będzie gotowy.
+                            break;
+                        }
                         match self.next.take() {
                             Some(nx) if self.excl.is_some() && nx.src.info.rate > 0 && nx.src.info.rate != rate => {
                                 // Tryb wyłączny: karta przejdzie na częstotliwość następnego utworu,
@@ -1017,6 +1117,18 @@ mod tests {
         assert!((-32768..=-32766).contains(&d.quantize(-2.0, 16)));
         assert_eq!(d.quantize(1.0, 32), i32::MAX);
         assert_eq!(d.quantize(0.0, 32), 0);
+    }
+
+    #[test]
+    fn czas_przy_zmianie_szybkosci() {
+        // Seria zmian szybkości, zanim cokolwiek zagra: czas na końcu bufora nie ucieka.
+        let mark = |frame, base, speed| Mark { frame, id: 1, path: PathBuf::new(), info: StreamInfo::default(), base, speed };
+        let mut m = mark(0, 10.0, 1.0);
+        for s in [1.1, 1.2, 1.3] {
+            m = mark(48000, m.at(48000, 48000), s);
+        }
+        assert!((m.base - 11.0).abs() < 1e-9);
+        assert!((m.at(96000, 48000) - 12.3).abs() < 1e-9);
     }
 
     #[test]

@@ -124,7 +124,7 @@ fn create(main: &AppWindow) -> Option<Dialogs> {
     }
     fwd!(Prefs:
         changed(k), eq_band(i, v), eq_preset(i), eq_save_preset(), eq_reset(), add_folder(i),
-        add_network_folder(i), remove_folder(i, j), pick_screenshot_dir(), backup_export(), backup_import(), custom_key(i, t, c, s, a), check_update(), open_url(u),
+        add_network_folder(i), remove_folder(i, j), pick_screenshot_dir(), backup_export(), backup_import(), clear_cache(), custom_key(i, t, c, s, a), check_update(), open_url(u),
         associate(), ai_fetch_models(), ai_analyze(a), ai_stop(), ai_forget(),
     );
     fwd!(Player: set_viz(m));

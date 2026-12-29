@@ -137,18 +137,38 @@ pub fn list_models(cfg: &Config) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Część modeli (rozumujące, nowsze Claude) nie przyjmuje temperatury – wtedy ponawiamy bez niej.
+fn with_retry(send: impl Fn(bool) -> Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, String> {
+    match send(true) {
+        Err(ureq::Error::Status(400, r)) => {
+            let body = r.into_string().unwrap_or_default();
+            if body.contains("temperature") {
+                send(false).map_err(http_err)
+            } else {
+                Err(format!("HTTP 400: {}", body.chars().take(300).collect::<String>()))
+            }
+        }
+        other => other.map_err(http_err),
+    }
+}
+
 /// Jedno zapytanie: polecenie systemowe i treść; odpowiedź jako tekst.
 pub fn chat(cfg: &Config, system: &str, user: &str) -> Result<String, String> {
     let temp = cfg.temperature.clamp(0.0, 1.0);
     if cfg.provider == 0 {
-        let body = json!({
-            "model": cfg.model,
-            "max_tokens": 8000,
-            "temperature": temp,
-            "system": system,
-            "messages": [{ "role": "user", "content": user }],
-        });
-        let v: Value = cfg.post("/messages").send_json(body).map_err(http_err)?.into_json().map_err(|e| e.to_string())?;
+        let send = |with_temp: bool| {
+            let mut body = json!({
+                "model": cfg.model,
+                "max_tokens": 8000,
+                "system": system,
+                "messages": [{ "role": "user", "content": user }],
+            });
+            if with_temp {
+                body["temperature"] = json!(temp);
+            }
+            cfg.post("/messages").send_json(body)
+        };
+        let v: Value = with_retry(send)?.into_json().map_err(|e| e.to_string())?;
         let text: String = v["content"].as_array().map(|a| a.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("")).unwrap_or_default();
         return Ok(text);
     }
@@ -162,19 +182,7 @@ pub fn chat(cfg: &Config, system: &str, user: &str) -> Result<String, String> {
         }
         cfg.post("/chat/completions").send_json(body)
     };
-    // Część modeli (rozumujące) przyjmuje tylko domyślną temperaturę – wtedy ponawiamy bez niej.
-    let resp = match send(true) {
-        Err(ureq::Error::Status(400, r)) => {
-            let body = r.into_string().unwrap_or_default();
-            if body.contains("temperature") {
-                send(false).map_err(http_err)?
-            } else {
-                return Err(format!("HTTP 400: {}", body.chars().take(300).collect::<String>()));
-            }
-        }
-        other => other.map_err(http_err)?,
-    };
-    let v: Value = resp.into_json().map_err(|e| e.to_string())?;
+    let v: Value = with_retry(send)?.into_json().map_err(|e| e.to_string())?;
     Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string())
 }
 

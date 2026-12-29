@@ -21,6 +21,7 @@ pub mod radio;
 pub mod settings;
 pub mod tmdb;
 pub mod update;
+pub mod ytdlp;
 
 /// Wersja programu (CI podaje numer z tagu przy kompilacji).
 pub fn version() -> &'static str {

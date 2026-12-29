@@ -1017,8 +1017,8 @@ msgid "Videos from streaming sites (yt-dlp)"
 msgstr "Filmy z serwisów wideo (yt-dlp)"
 
 #: app/ui/dialogs.slint:1335
-msgid "Links to YouTube and other sites – the program downloads and updates yt-dlp itself"
-msgstr "Linki do YouTube i innych serwisów – program sam pobiera i odświeża yt-dlp"
+msgid "Links to YouTube and other sites – if a link does not open, the program downloads yt-dlp from its official releases on GitHub and checks its checksum"
+msgstr "Linki do YouTube i innych serwisów – gdy link się nie otworzy, program pobiera yt-dlp z oficjalnych wydań na GitHubie i sprawdza sumę kontrolną"
 
 #: app/ui/dialogs.slint:1340
 msgid "Online video quality"
@@ -1277,8 +1277,8 @@ msgid "Backup"
 msgstr "Kopia zapasowa"
 
 #: app/ui/dialogs.slint:1679
-msgid "Settings, playlists, favorites, ratings and statistics in one file – also for moving to another computer"
-msgstr "Ustawienia, listy, ulubione, oceny i statystyki w jednym pliku – także do przeniesienia na inny komputer"
+msgid "Settings, playlists, favorites, ratings and statistics in one file – also for moving to another computer. The file contains your API keys in plain text, so do not share it"
+msgstr "Ustawienia, listy, ulubione, oceny i statystyki w jednym pliku – także do przeniesienia na inny komputer. Plik zawiera Twoje klucze API jawnym tekstem, więc nie udostępniaj go nikomu"
 
 #: app/ui/dialogs.slint:1683
 msgid "Export…"
@@ -4453,3 +4453,54 @@ msgstr "Nic"
 
 msgid "Support via PayPal"
 msgstr "Wesprzyj przez PayPal"
+
+msgid "Analyzing… 0 of {}"
+msgstr "Analizowanie… 0 z {}"
+
+msgid "Downloading yt-dlp to open this link…"
+msgstr "Pobieranie yt-dlp, żeby otworzyć ten link…"
+
+msgid "Could not download yt-dlp: {}"
+msgstr "Nie udało się pobrać yt-dlp: {}"
+
+msgid "Clearing the cache…"
+msgstr "Czyszczenie pamięci podręcznej…"
+
+msgid "Cache cleared: {} MB"
+msgstr "Wyczyszczono pamięć podręczną: {} MB"
+
+msgid "(unknown)"
+msgstr "(nieznane)"
+
+msgid "The file has no tags"
+msgstr "Plik nie ma tagów"
+
+msgid "Subtitle search failed: {}"
+msgstr "Nie udało się wyszukać napisów: {}"
+
+msgid "Subtitle download failed: {}"
+msgstr "Nie udało się pobrać napisów: {}"
+
+msgid "Cast: {}"
+msgstr "Obsada: {}"
+
+msgid "The release has no installer checksum"
+msgstr "Wydanie nie ma sumy kontrolnej instalatora"
+
+msgid "Could not confirm the update on GitHub: {}"
+msgstr "Nie udało się potwierdzić aktualizacji na GitHubie: {}"
+
+msgid "The update differs from the release on GitHub – update aborted"
+msgstr "Aktualizacja różni się od wydania na GitHubie – przerwano"
+
+msgid "The downloaded file's checksum does not match"
+msgstr "Suma kontrolna pobranego pliku się nie zgadza"
+
+msgid "Downloaded covers, posters and lyrics"
+msgstr "Pobrane okładki, plakaty i teksty"
+
+msgid "Kept on disk up to 512 MB – the oldest are removed automatically"
+msgstr "Na dysku do 512 MB – najstarsze usuwają się same"
+
+msgid "OpenMP is MIT-licensed; the bundled libmpv with FFmpeg is GPL-licensed. License texts are in the program folder."
+msgstr "OpenMP jest na licencji MIT, a dołączone libmpv z FFmpeg – na licencji GPL. Teksty licencji są w folderze programu."

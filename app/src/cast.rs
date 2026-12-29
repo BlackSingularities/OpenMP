@@ -61,11 +61,15 @@ pub fn play_on(app: &mut App, i: usize) {
     }
     app.toast(tr!("Sending to {}…", r.name));
     std::thread::spawn(move || {
+        dlna::unserve();
         let url = if remote { Some(path.clone()) } else { dlna::serve(&path, &r) };
         let res = match url {
             Some(u) => dlna::play(&r, &u, &title, if remote { "audio/mpeg" } else { dlna::mime(&path) }),
             None => Err(tr!("no network connection to the device").to_string()),
         };
+        if res.is_err() {
+            dlna::unserve();
+        }
         let _ = slint::invoke_from_event_loop(move || {
             later(move |app| match res {
                 Ok(()) => {
@@ -80,6 +84,7 @@ pub fn play_on(app: &mut App, i: usize) {
 
 pub fn stop(app: &mut App) {
     let Some(r) = app.dlna.take() else { return };
+    dlna::unserve();
     std::thread::spawn(move || {
         let _ = dlna::stop(&r);
     });

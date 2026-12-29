@@ -477,7 +477,7 @@ pub fn changed(app: &mut App, key: &str) {
             app.s.device = if i <= 0 { None } else { p.get_devices().row_data(i as usize).map(|s| s.to_string()) };
             app.engine.set_device(app.s.device.clone());
             if let Some(m) = &app.mpv {
-                m.set("audio-device", "auto");
+                crate::video::apply_device(m, &app.s);
             }
         }
         "start-mode" => app.s.start_mode = p.get_start_mode(),
@@ -784,12 +784,25 @@ pub fn add_folder(app: &mut App, kind: i32) {
     });
 }
 
+/// Usuwa pobrane okładki, plakaty, miniatury i teksty – wrócą, gdy będą potrzebne.
+pub fn clear_cache(app: &mut App) {
+    app.toast(tr!("Clearing the cache…"));
+    std::thread::spawn(|| {
+        let freed = openmp_core::paths::trim_cache(0);
+        let _ = slint::invoke_from_event_loop(move || later(move |app| app.toast(tr!("Cache cleared: {} MB", freed >> 20))));
+    });
+}
+
 pub fn add_network_folder(app: &mut App, kind: i32) {
     crate::dialogs::rename(app, RenameCtx::NetFolder(kind), tr!("Network path (e.g. \\\\NAS\\Music or Z:\\Movies)"), "\\\\");
 }
 
 pub fn add_folder_path(app: &mut App, kind: i32, path: String) {
-    let path = path.trim().trim_end_matches(['\\', '/']).to_string();
+    let mut path = path.trim().trim_end_matches(['\\', '/']).to_string();
+    // Cały dysk: „D:” bez ukośnika oznaczałoby bieżący folder na tym dysku.
+    if path.len() == 2 && path.ends_with(':') {
+        path.push('\\');
+    }
     if path.len() < 3 {
         return;
     }
@@ -798,7 +811,7 @@ pub fn add_folder_path(app: &mut App, kind: i32, path: String) {
         return;
     }
     let list = if kind == 1 { &mut app.s.video_folders } else { &mut app.s.library_folders };
-    if list.iter().any(|f| f.eq_ignore_ascii_case(&path)) {
+    if list.iter().any(|f| openmp_core::library::same(f, &path)) {
         return;
     }
     list.push(path);
@@ -810,11 +823,16 @@ pub fn add_folder_path(app: &mut App, kind: i32, path: String) {
 pub fn remove_folder(app: &mut App, kind: i32, i: usize) {
     let list = if kind == 1 { &mut app.s.video_folders } else { &mut app.s.library_folders };
     if i < list.len() {
-        let gone = list.remove(i).to_lowercase();
-        // Pliki z usuniętego folderu znikają od razu, bez czekania na skan.
+        let gone = list.remove(i);
+        // Pliki z usuniętego folderu znikają od razu, bez czekania na skan – chyba że leżą też
+        // w innym folderze biblioteki.
         let target = if kind == 1 { &mut app.lib.videos } else { &mut app.lib.tracks };
-        target.retain(|t| !t.path.to_lowercase().starts_with(&gone));
+        target.retain(|t| !openmp_core::library::under(&t.path, &gone) || list.iter().any(|f| openmp_core::library::under(&t.path, f)));
         app.lib.save();
+        // Trwający skan ma jeszcze starą listę folderów – po nim ruszy nowy.
+        if app.scan.is_some() {
+            crate::libview::start_scan(app);
+        }
     }
     app.s.save();
     publish_folders(app);

@@ -22,6 +22,9 @@ const BLOCK_GROUP: u32 = 0xA0;
 const BLOCK: u32 = 0xA1;
 const SIMPLE_BLOCK: u32 = 0xA3;
 
+/// Największy czytany w całości element: kwestia napisów i nazwa kodeka to najwyżej kilkaset KB.
+const MAX_ELEMENT: usize = 16 << 20;
+
 #[derive(Default)]
 struct Entry {
     number: u64,
@@ -41,13 +44,17 @@ impl<R: Read + Seek> Reader<R> {
     }
 
     fn bytes(&mut self, n: usize) -> Option<Vec<u8>> {
+        // Rozmiar pochodzi z pliku – uszkodzony potrafi podać terabajty.
+        if n > MAX_ELEMENT {
+            return None;
+        }
         let mut v = vec![0u8; n];
         self.r.read_exact(&mut v).ok()?;
         Some(v)
     }
 
     fn skip(&mut self, n: u64) -> Option<()> {
-        self.r.seek(SeekFrom::Current(n as i64)).ok()?;
+        self.r.seek(SeekFrom::Current(i64::try_from(n).ok()?)).ok()?;
         Some(())
     }
 
@@ -182,4 +189,17 @@ pub fn subtitles(path: &Path, track: u64, stop: &dyn Fn() -> bool) -> Option<Vec
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out.dedup_by(|a, b| (a.0 - b.0).abs() < 0.01 && a.1 == b.1);
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rozmiar_z_uszkodzonego_pliku() {
+        let mut r = Reader { r: std::io::Cursor::new(vec![0u8; 16]) };
+        assert!(r.bytes(1 << 45).is_none());
+        assert!(r.skip(u64::MAX).is_none());
+        assert_eq!(r.bytes(16).map(|b| b.len()), Some(16));
+    }
 }

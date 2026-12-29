@@ -589,6 +589,7 @@ pub fn close_tab(app: &mut App, i: usize) {
             }
         }
         app.queue.retain(|q| q.0 != id);
+        app.history.retain(|h| h.0 != id);
         app.shuffle_len = 0;
         app.pending = None;
         if app.store.active == i {
@@ -616,6 +617,7 @@ pub fn close_tab(app: &mut App, i: usize) {
         }
     }
     app.queue.retain(|q| q.0 != id);
+    app.history.retain(|h| h.0 != id);
     app.sel.clear();
     app.dirty = true;
     rebuild(app);
@@ -623,16 +625,27 @@ pub fn close_tab(app: &mut App, i: usize) {
     crate::player::refresh_next(app);
 }
 
-/// Po zmianie kolejności/usunięciu: odnajduje bieżący utwór po ścieżce.
-pub fn fix_current(app: &mut App, list: u64) {
+/// Po zmianie kolejności/usunięciu: bieżący utwór, kolejka i historia idą za utworami.
+/// `map` – nowe miejsca dawnych pozycji; bez niej bieżący utwór odnajduje się po ścieżce.
+pub fn fix_current(app: &mut App, list: u64, map: Option<&[Option<usize>]>) {
     let Some(li) = app.list_index(list) else { return };
+    if let Some(map) = map {
+        let at = |i: usize| map.get(i).copied().flatten();
+        if let Some(c) = app.cur.as_mut().filter(|c| c.list == Some(list)) {
+            c.idx = at(c.idx).unwrap_or(c.idx);
+        }
+        let l = &mut app.store.lists[li];
+        l.current = l.current.and_then(at);
+        openmp_core::playlist::remap(&mut app.queue, list, map);
+        openmp_core::playlist::remap(&mut app.history, list, map);
+    }
     if let Some(c) = &mut app.cur {
         if c.list == Some(list) {
             let items = &app.store.lists[li].items;
-            if items.get(c.idx).map(|t| &t.path) != Some(&c.info.path) {
-                match items.iter().enumerate().min_by_key(|(i, t)| if t.path == c.info.path { (*i as i64 - c.idx as i64).abs() } else { i64::MAX }) {
-                    Some((i, t)) if t.path == c.info.path => c.idx = i,
-                    _ => c.list = None,
+            if !items.get(c.idx).is_some_and(|t| t.same_item(&c.info)) {
+                match items.iter().enumerate().filter(|(_, t)| t.same_item(&c.info)).min_by_key(|(i, _)| i.abs_diff(c.idx)) {
+                    Some((i, _)) => c.idx = i,
+                    None => c.list = None,
                 }
             }
         }
@@ -644,32 +657,31 @@ pub fn fix_current(app: &mut App, list: u64) {
 }
 
 pub fn remove_selected(app: &mut App) {
-    let li = app.store.active;
-    let id = app.active_id();
     let sel = app.sel.clone();
     if sel.is_empty() {
         return;
     }
-    let mut i = 0;
-    app.store.lists[li].items.retain(|_| {
-        let keep = !sel.contains(&i);
-        i += 1;
-        keep
-    });
-    app.sel.clear();
-    app.dirty = true;
-    fix_current(app, id);
-    rebuild(app);
-    crate::libview::rebuild_nav(app);
+    modify_active(app, |v| v.retain(|(i, _)| !sel.contains(i)));
 }
 
-fn modify_active(app: &mut App, f: impl FnOnce(&mut Vec<TrackInfo>)) {
-    let li = app.store.active;
+/// Zmiana aktywnej listy. Utwory idą w parze z dawnym numerem, więc wiadomo, dokąd trafiły.
+fn modify_active(app: &mut App, f: impl FnOnce(&mut Vec<(usize, TrackInfo)>)) {
     let id = app.active_id();
-    f(&mut app.store.lists[li].items);
-    app.sel.clear();
+    modify_list(app, id, f);
+}
+
+fn modify_list(app: &mut App, id: u64, f: impl FnOnce(&mut Vec<(usize, TrackInfo)>)) {
+    let Some(li) = app.list_index(id) else { return };
+    let mut v: Vec<(usize, TrackInfo)> = std::mem::take(&mut app.store.lists[li].items).into_iter().enumerate().collect();
+    let len = v.len();
+    f(&mut v);
+    let (order, items): (Vec<usize>, Vec<TrackInfo>) = v.into_iter().unzip();
+    app.store.lists[li].items = items;
+    if li == app.store.active {
+        app.sel.clear();
+    }
     app.dirty = true;
-    fix_current(app, id);
+    fix_current(app, id, Some(&openmp_core::playlist::moved(&order, len)));
     rebuild(app);
     crate::libview::rebuild_nav(app);
 }
@@ -688,13 +700,15 @@ pub fn move_selected(app: &mut App, up: bool) {
     if !up {
         sel.reverse();
     }
+    let mut order: Vec<usize> = (0..len).collect();
     for &i in &sel {
         let j = if up { i - 1 } else { i + 1 };
         app.store.lists[li].items.swap(i, j);
+        order.swap(i, j);
     }
     app.sel = sel.iter().map(|&i| if up { i - 1 } else { i + 1 }).collect();
     app.dirty = true;
-    fix_current(app, id);
+    fix_current(app, id, Some(&openmp_core::playlist::moved(&order, len)));
     rebuild(app);
 }
 
@@ -740,27 +754,33 @@ pub fn command(app: &mut App, id: &str) {
         "remove" => remove_selected(app),
         "crop" => {
             let keep: std::collections::HashSet<usize> = app.sel.clone();
-            let mut i = 0;
-            modify_active(app, |v| {
-                v.retain(|_| {
-                    let k = keep.contains(&i);
-                    i += 1;
-                    k
-                })
-            });
+            modify_active(app, |v| v.retain(|(i, _)| keep.contains(i)));
         }
         "dedupe" => modify_active(app, |v| {
             let mut seen = std::collections::HashSet::new();
-            v.retain(|t| seen.insert(t.path.to_lowercase()));
+            v.retain(|(_, t)| seen.insert((t.path.to_lowercase(), t.start.to_bits())));
         }),
-        "missing" => modify_active(app, |v| v.retain(|t| meta::is_url(&t.path) || Path::new(&t.path).exists())),
+        // W tle – niedostępny dysk sieciowy odpowiada po kilkunastu sekundach.
+        "missing" => {
+            let paths: Vec<String> = app.store.lists[app.store.active].items.iter().map(|t| t.path.clone()).filter(|p| !meta::is_url(p)).collect();
+            std::thread::spawn(move || {
+                let gone: std::collections::HashSet<String> = paths.into_iter().filter(|p| !Path::new(p).exists()).collect();
+                let _ = slint::invoke_from_event_loop(move || {
+                    later(move |app| {
+                        if !gone.is_empty() {
+                            modify_list(app, list, |v| v.retain(|(_, t)| !gone.contains(&t.path)));
+                        }
+                    });
+                });
+            });
+        }
         "clear" => modify_active(app, |v| v.clear()),
-        "sort-album" => modify_active(app, |v| v.sort_by(openmp_core::library::album_order)),
-        "sort-title" => modify_active(app, |v| v.sort_by_key(|t| t.display_title().to_lowercase())),
-        "sort-artist" => modify_active(app, |v| v.sort_by_key(|t| (t.display_artist().to_lowercase(), t.display_title().to_lowercase()))),
-        "sort-duration" => modify_active(app, |v| v.sort_by(|a, b| a.duration.total_cmp(&b.duration))),
-        "sort-path" => modify_active(app, |v| v.sort_by_key(|t| t.path.to_lowercase())),
-        "sort-added" => modify_active(app, |v| v.sort_by_key(|t| std::cmp::Reverse(t.modified))),
+        "sort-album" => modify_active(app, |v| v.sort_by(|a, b| openmp_core::library::album_order(&a.1, &b.1))),
+        "sort-title" => modify_active(app, |v| v.sort_by_key(|(_, t)| t.display_title().to_lowercase())),
+        "sort-artist" => modify_active(app, |v| v.sort_by_key(|(_, t)| (t.display_artist().to_lowercase(), t.display_title().to_lowercase()))),
+        "sort-duration" => modify_active(app, |v| v.sort_by(|a, b| a.1.duration.total_cmp(&b.1.duration))),
+        "sort-path" => modify_active(app, |v| v.sort_by_key(|(_, t)| t.path.to_lowercase())),
+        "sort-added" => modify_active(app, |v| v.sort_by_key(|(_, t)| std::cmp::Reverse(t.modified))),
         "reverse" => modify_active(app, |v| v.reverse()),
         "randomize" => modify_active(app, |v| v.shuffle(&mut rand::rng())),
         "fav" => {
@@ -808,7 +828,7 @@ pub fn command(app: &mut App, id: &str) {
             }
         }
         "tags" => {
-            let paths: Vec<String> = selected_tracks(app).into_iter().filter(|t| !meta::is_url(&t.path)).map(|t| t.path).collect();
+            let paths: Vec<String> = selected_tracks(app).into_iter().filter(|t| !meta::is_url(&t.path) && !t.is_part()).map(|t| t.path).collect();
             crate::dialogs::open_tag_editor(app, paths);
         }
         "info" => {
@@ -918,10 +938,40 @@ pub fn update_queue_panel(app: &mut App) {
     }
 }
 
+/// Pliki przeniesione między skanami: listy, pomiary głośności i analiza AI idą za nimi.
+/// `moves` – klucz dawnej ścieżki → nowa ścieżka.
+pub fn follow_moved(app: &mut App, moves: &HashMap<String, String>) {
+    use openmp_core::library::key;
+    if moves.is_empty() {
+        return;
+    }
+    for t in app.store.lists.iter_mut().flat_map(|l| l.items.iter_mut()).chain(app.cur.iter_mut().map(|c| &mut c.info)) {
+        if let Some(to) = moves.get(&key(&t.path)) {
+            t.path = to.clone();
+        }
+    }
+    for (from, to) in moves {
+        if let Some(l) = app.loudness.map.remove(from) {
+            app.loudness.map.insert(key(to), l);
+        }
+        if let Some(a) = app.ai_tags.map.remove(from) {
+            app.ai_tags.map.insert(key(to), a);
+        }
+    }
+    app.loudness.save();
+    app.ai_tags.save();
+    // Zapowiedziany następny utwór ma jeszcze starą ścieżkę.
+    app.pending = None;
+    app.dirty = true;
+    crate::player::refresh_next(app);
+    rebuild(app);
+}
+
 /// Po edycji tagów: nowe dane we wszystkich listach.
 pub fn refresh_infos(app: &mut App, fresh: &HashMap<String, TrackInfo>) {
     for l in &mut app.store.lists {
-        for t in &mut l.items {
+        // Utwory z arkusza CUE mają opis z arkusza, nie z tagów pliku.
+        for t in l.items.iter_mut().filter(|t| !t.is_part()) {
             if let Some(n) = fresh.get(&t.path.to_lowercase()) {
                 *t = n.clone();
             }
@@ -932,7 +982,7 @@ pub fn refresh_infos(app: &mut App, fresh: &HashMap<String, TrackInfo>) {
             *t = n.clone();
         }
     }
-    if let Some(c) = &mut app.cur {
+    if let Some(c) = app.cur.as_mut().filter(|c| !c.info.is_part()) {
         if let Some(n) = fresh.get(&c.info.path.to_lowercase()) {
             c.info = n.clone();
         }
